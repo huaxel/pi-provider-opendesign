@@ -157,7 +157,13 @@ export async function fetchLiveCatalog(options: {
     },
     signal,
   });
-  if (!response.ok) throw new Error(`GET /v1/models -> HTTP ${response.status}`);
+  if (!response.ok) {
+    const hint =
+      response.status === 401 || response.status === 403
+        ? " (the key is missing, invalid, or not entitled; run /login opendesign)"
+        : "";
+    throw new Error(`GET /v1/models -> HTTP ${response.status}${hint}`);
+  }
   const payload = (await response.json()) as { data?: unknown };
   const data = Array.isArray(payload.data) ? payload.data : [];
   return data.filter(
@@ -171,22 +177,44 @@ export function catalogCachePath(): string {
   return process.env.OPENDESIGN_MODELS_CACHE?.trim() || join(getAgentDir(), CATALOG_CACHE_FILE);
 }
 
-/** Read the snapshot written by a previous successful discovery. */
-export function readCachedCatalog(path = catalogCachePath()): RouterChatModel[] | undefined {
+/** A snapshot older than this is still used, but reported as stale. */
+export const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export type CatalogSnapshot = { models: RouterChatModel[]; savedAt?: number };
+
+function isModelConfig(value: unknown): value is RouterChatModel {
+  const model = value as RouterChatModel;
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof model.id === "string" &&
+    typeof model.contextWindow === "number" &&
+    typeof model.maxTokens === "number" &&
+    model.contextWindow > 0 &&
+    model.maxTokens > 0
+  );
+}
+
+/**
+ * Read the snapshot written by a previous successful discovery.
+ *
+ * Current snapshots carry `savedAt`; a bare array is the older format and has
+ * no age, which is reported rather than guessed.
+ */
+export function readCachedCatalog(path = catalogCachePath()): CatalogSnapshot | undefined {
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (!Array.isArray(parsed)) return undefined;
-    const models = parsed.filter(
-      (model): model is RouterChatModel =>
-        typeof model === "object" &&
-        model !== null &&
-        typeof (model as RouterChatModel).id === "string" &&
-        typeof (model as RouterChatModel).contextWindow === "number" &&
-        typeof (model as RouterChatModel).maxTokens === "number" &&
-        (model as RouterChatModel).contextWindow > 0 &&
-        (model as RouterChatModel).maxTokens > 0,
-    );
-    return models.length > 0 ? models : undefined;
+    if (Array.isArray(parsed)) {
+      const models = parsed.filter(isModelConfig);
+      return models.length > 0 ? { models } : undefined;
+    }
+    if (typeof parsed !== "object" || parsed === null) return undefined;
+    const record = parsed as { models?: unknown; savedAt?: unknown };
+    if (!Array.isArray(record.models)) return undefined;
+    const models = record.models.filter(isModelConfig);
+    if (models.length === 0) return undefined;
+    const savedAt = typeof record.savedAt === "number" && Number.isFinite(record.savedAt) ? record.savedAt : undefined;
+    return { models, savedAt };
   } catch {
     return undefined;
   }
@@ -194,10 +222,18 @@ export function readCachedCatalog(path = catalogCachePath()): RouterChatModel[] 
 
 export function writeCachedCatalog(models: readonly RouterChatModel[], path = catalogCachePath()): void {
   try {
-    writeFileSync(path, `${JSON.stringify(models, null, 1)}\n`);
+    writeFileSync(path, `${JSON.stringify({ savedAt: Date.now(), models }, null, 1)}\n`);
   } catch (error) {
     console.warn(`[opendesign] could not cache the catalog at ${path}: ${(error as Error).message}`);
   }
+}
+
+/** Explain a snapshot's age next to the reason discovery failed. */
+export function describeCacheAge(savedAt: number | undefined, now = Date.now()): string {
+  if (savedAt === undefined) return "snapshot age unknown";
+  const age = Math.max(0, now - savedAt);
+  if (age < CACHE_MAX_AGE_MS) return `snapshot ${Math.round(age / 3_600_000)}h old`;
+  return `snapshot ${Math.round(age / 86_400_000)} days old`;
 }
 
 /**
@@ -224,7 +260,9 @@ export async function loadCatalog(options: {
   } catch (error) {
     const reason = (error as Error).message;
     const cached = readCachedCatalog();
-    if (cached) return { models: cached, source: "cache", warning: reason };
+    if (cached) {
+      return { models: cached.models, source: "cache", warning: `${reason}; ${describeCacheAge(cached.savedAt)}` };
+    }
     return { models: [...ROUTER_MODELS], source: "fallback", warning: reason };
   }
 }

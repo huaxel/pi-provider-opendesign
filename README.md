@@ -26,6 +26,11 @@ version family (`muse-ember-1.1` takes `muse-ember-1.0`'s rates); a family with 
 id with no sibling, reports zero cost and a `price unknown` label rather than a guessed rate. Non-chat
 entries (e.g. the `magi-2` video generator) are not registered.
 
+The snapshot records when it was written. A snapshot older than a week is still used (it beats the
+marketing figures), but the startup warning reports its age, and a snapshot in the older bare-array
+format is reported as having an unknown age. A `401`/`403` from discovery names the remedy: run
+`/login opendesign`.
+
 `/opendesign-refresh` re-runs discovery mid-session.
 
 ### Generated catalog
@@ -105,7 +110,7 @@ npm run smoke            # load the extension through the real Pi CLI
 
 `test/catalog.test.ts` covers the merge rules (live limits over marketing limits, completion caps
 clamped to the context window, disabled and non-chat entries dropped, family pricing, `price unknown`
-labelling), the cache round-trip, the timeout clamp, and the live → cache → catalog fallback chain with
+labelling), snapshot ages, the cache round-trip, the timeout clamp, and the live → cache → catalog fallback chain with
 a stubbed fetch. `test/auth.test.ts` covers login validation, its failure modes, and the credential
 helpers. `test/parse.test.ts` covers the scraper against page fixtures: official-list and discounted
 pages, missing price or limit blocks, non-chat pages, and the catalog index. `test/provider.test.ts`

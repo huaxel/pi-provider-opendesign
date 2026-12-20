@@ -4,8 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
+import { createServer } from "node:http";
+
 import {
   catalogCachePath,
+  describeCacheAge,
   familyKey,
   priceForModel,
   resolveCatalogTimeoutMs,
@@ -120,7 +123,9 @@ test("catalog snapshots round-trip and reject junk", () => {
   }
   assert.equal(readCachedCatalog(path), undefined);
   writeCachedCatalog([deepseek], path);
-  assert.deepEqual(readCachedCatalog(path)?.map((model) => model.id), ["deepseek-v4.1-flash"]);
+  const snapshot = readCachedCatalog(path);
+  assert.deepEqual(snapshot?.models.map((model) => model.id), ["deepseek-v4.1-flash"]);
+  assert.ok(typeof snapshot?.savedAt === "number", "a snapshot records when it was saved");
 
   writeFileSync(path, JSON.stringify([{ id: "bad", contextWindow: 0, maxTokens: 0 }, "nope"]));
   assert.equal(readCachedCatalog(path), undefined);
@@ -255,5 +260,53 @@ test("resolveApiKey prefers the stored credential and falls back to the environm
     else process.env.PI_CODING_AGENT_DIR = previous.dir;
     if (previous.key === undefined) delete process.env.OPENDESIGN_API_KEY;
     else process.env.OPENDESIGN_API_KEY = previous.key;
+  }
+});
+
+test("a legacy bare-array snapshot is read, with its age reported as unknown", () => {
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-cache-legacy-"));
+  const path = join(dir, "models.json");
+  writeFileSync(path, JSON.stringify([deepseek]));
+  const snapshot = readCachedCatalog(path);
+  assert.deepEqual(snapshot?.models.map((model) => model.id), ["deepseek-v4.1-flash"]);
+  assert.equal(snapshot?.savedAt, undefined);
+  assert.equal(describeCacheAge(snapshot?.savedAt), "snapshot age unknown");
+  assert.equal(describeCacheAge(Date.now() - 3 * 3_600_000), "snapshot 3h old");
+  assert.equal(describeCacheAge(Date.now() - 10 * 86_400_000), "snapshot 10 days old");
+});
+
+test("an auth failure during discovery points at the login flow", async () => {
+  const server = createServer((_request, response) => {
+    response.writeHead(401, { "content-type": "application/json" });
+    response.end('{"error":"invalid key"}');
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+  try {
+    await assert.rejects(
+      () => fetchLiveCatalog({ apiKey: "bad", baseUrl }),
+      /HTTP 401 \(the key is missing, invalid, or not entitled; run \/login opendesign\)/,
+    );
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+  }
+});
+
+test("a stale snapshot is still used, and its age reaches the warning", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-cache-stale-"));
+  const path = join(dir, "models.json");
+  writeFileSync(path, JSON.stringify({ savedAt: Date.now() - 10 * 86_400_000, models: [deepseek] }));
+  const previous = process.env.OPENDESIGN_MODELS_CACHE;
+  process.env.OPENDESIGN_MODELS_CACHE = path;
+  try {
+    // Port 9 refuses instantly, so discovery fails without touching the network.
+    const catalog = await loadCatalog({ apiKey: "sk-test", baseUrl: "http://127.0.0.1:9" });
+    assert.equal(catalog.source, "cache");
+    assert.equal(catalog.models.length, 1);
+    assert.match(catalog.warning ?? "", /snapshot 10 days old/);
+  } finally {
+    if (previous === undefined) delete process.env.OPENDESIGN_MODELS_CACHE;
+    else process.env.OPENDESIGN_MODELS_CACHE = previous;
   }
 });

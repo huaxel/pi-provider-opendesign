@@ -16,6 +16,9 @@ First cut, unpublished.
 - Validating login: the `OpenDesign (API key)` entry checks the pasted key against `/v1/models` before
   storing it.
 - `/opendesign-refresh` re-runs discovery mid-session.
+- The snapshot now records `savedAt`; a stale one (over a week) is still used but reported with its age,
+  and the older bare-array format is read as age unknown. `401`/`403` during discovery now ends with the
+  remedy (`run /login opendesign`) instead of reading like a network fault.
 - `OPENDESIGN_MODEL` refuses a pin the router does not offer when the live or cached catalog is in use,
   because `/v1/models` is the entitled set and unlisted ids answer `403 tier_model_not_entitled`.
 - Drops non-chat entries such as the `magi-2` video generator, and clamps a completion cap that exceeds
