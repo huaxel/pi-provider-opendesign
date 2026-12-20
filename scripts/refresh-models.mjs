@@ -24,9 +24,14 @@ const MODELS_PAGE = "https://router.open-design.ai/models/";
 const OUTPUT = path.join(ROOT, "models.ts");
 const CHECK = process.argv.includes("--check");
 const MIN_MODELS = 40;
+/** A page that never answers must fail the run, not hang the weekly job. */
+const PAGE_TIMEOUT_MS = 30_000;
 
 async function fetchText(url) {
-  const response = await fetch(url, { headers: { "user-agent": "pi-provider-opendesign refresh" } });
+  const response = await fetch(url, {
+    headers: { "user-agent": "pi-provider-opendesign refresh" },
+    signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
+  });
   if (!response.ok) throw new Error(`${url} -> HTTP ${response.status}`);
   return response.text();
 }

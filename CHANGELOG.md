@@ -14,6 +14,8 @@ First cut, unpublished.
   before `/login` too. Another account's snapshot is no longer reused.
 - `refresh-models.mjs` refuses to drop an id the existing catalog has, so a page that stops parsing
   cannot shrink the catalog while the drift check stays green.
+- `refresh-models.mjs` bounds each page request at 30 seconds, so an unresponsive host fails the weekly
+  catalog job instead of stalling it until the runner limit.
 - `/opendesign-refresh` reports a registration failure and keeps the working catalog instead of leaving
   the command rejected.
 - `publish.yml` lost `workflow_dispatch` (a manual run could publish an arbitrary branch's version),
