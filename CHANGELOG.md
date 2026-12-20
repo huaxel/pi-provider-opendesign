@@ -16,6 +16,9 @@ First cut, unpublished.
 - Validating login: the `OpenDesign (API key)` entry checks the pasted key against `/v1/models` before
   storing it.
 - `/opendesign-refresh` re-runs discovery mid-session.
+- `/opendesign-refresh` is now tested by running its handler: live re-registration, the snapshot
+  fallback after a failed refresh, the shipped catalog when there is no snapshot, and the idle wait.
+  The README previously claimed this coverage while the test only asserted the command existed.
 - Snapshots are written atomically (temp file plus rename in the same directory), so concurrent
   sessions, a full disk, or a killed process cannot leave a half-written file that later reads as no
   snapshot at all.

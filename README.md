@@ -115,7 +115,9 @@ labelling), snapshot ages and atomic writes, the cache round-trip, the timeout c
 a stubbed fetch. `test/auth.test.ts` covers login validation, its failure modes, and the credential
 helpers. `test/parse.test.ts` covers the scraper against page fixtures: official-list and discounted
 pages, missing price or limit blocks, non-chat pages, and the catalog index. `test/provider.test.ts`
-covers both auth surfaces, the refresh command, and pinning.
+covers both auth surfaces, pinning, and `/opendesign-refresh` by running its handler the way Pi does:
+a live refresh re-registers the router's list, a failure re-registers from the snapshot, and with no
+snapshot it re-registers the shipped catalog — waiting for idle first, and reporting the source.
 
 `test/smoke.mjs` is the end-to-end check. It writes a throwaway agent directory that lists `index.ts`
 as an extension and runs the real `pi --list-models` against a fake router on `127.0.0.1`:
