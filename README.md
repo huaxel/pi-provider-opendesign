@@ -40,19 +40,21 @@ them.
 
 ## Install
 
-From a checkout:
-
 ```sh
-pi install /home/juan/projects/pi-extensions/pi-provider-opendesign
+pi install git:github.com/huaxel/pi-provider-opendesign
 ```
 
-Inside a home-manager managed Pi setup, add the local path to `pi/agent/settings.local.json` and run
-`just pi-settings-merge` instead, so the per-machine entry survives a `git pull`.
+Update later with `pi update --extensions`, then `/reload` in Pi.
 
-Once the repository is published, `pi install git:github.com/huaxel/pi-provider-opendesign` works the
-same way.
+Developing on a checkout instead:
 
-Reload Pi or restart it after installing.
+```sh
+pi install /path/to/pi-provider-opendesign
+```
+
+In a home-manager managed Pi setup, put that local path in `pi/agent/settings.local.json` and run
+`just pi-settings-merge`; local paths are stripped from the committed settings file on purpose, so they
+only survive a pull that way.
 
 ## Authenticate
 
