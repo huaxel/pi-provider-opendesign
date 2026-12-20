@@ -359,3 +359,17 @@ test("a keyless start with an old snapshot still honours a pin the snapshot lack
     }
   }
 });
+
+test("OPENDESIGN_DISABLE=1 registers nothing at all", async () => {
+  const previous = process.env.OPENDESIGN_DISABLE;
+  process.env.OPENDESIGN_DISABLE = "1";
+  try {
+    const { pi, providers, commands } = fakePi();
+    await opendesign(pi as never);
+    assert.deepEqual(providers, []);
+    assert.deepEqual(commands, []);
+  } finally {
+    if (previous === undefined) delete process.env.OPENDESIGN_DISABLE;
+    else process.env.OPENDESIGN_DISABLE = previous;
+  }
+});

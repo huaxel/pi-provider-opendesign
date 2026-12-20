@@ -31,6 +31,12 @@ jobs:
         env:
           npm_config_engine_strict: ${{ matrix.node == '22.19.0' }}
       - run: npm run check
+      # Thresholds are the floor runner's own numbers (the same tests map to
+      # slightly different V8 ranges on 22.19 than on 24), so the gate holds on the
+      # weakest supported Node and does not depend on a newer one.
+      - name: Coverage floors
+        if: matrix.node == '22.19.0'
+        run: npm run coverage
       # `files` decides what ships; an artifact that cannot load is invisible
       # until someone installs it, so pack and load it once.
       - name: The packed tarball loads

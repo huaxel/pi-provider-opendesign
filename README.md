@@ -132,7 +132,11 @@ always fails with the valid list, so a typo cannot silently select a different m
 npm run check            # tsc --noEmit && node --test && npm run smoke
 npm run smoke            # load the extension through the real Pi CLI
 npm run check-tarball    # pack, extract, and load the artifact through the CLI
+npm run coverage         # c8-free V8 coverage with the CI floors (99% lines, 88% branches)
 ```
+
+Coverage is reported by Node itself; the floors are the numbers the oldest supported Node reports for
+the same tests, so they hold on 22.19.0 and up rather than only on the newest runner.
 
 `test/catalog.test.ts` covers the merge rules (router limits only, conservative defaults for a field the
 router omits, caps clamped to the window, disabled and non-chat entries dropped, family pricing,

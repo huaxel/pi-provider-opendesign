@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { KEY_NEVER_EXPIRES, createKeyLogin, getApiKey, refreshKey } from "../auth.ts";
+import { resolveApiKey } from "../catalog.ts";
 import type { OAuthLoginCallbacks } from "@earendil-works/pi-ai";
 
 function callbacks(answers: string[], progress: string[] = []): OAuthLoginCallbacks {
@@ -71,4 +76,35 @@ test("refresh returns the key unchanged and getApiKey refuses a corrupt credenti
   const credentials = { access: "sk-key", refresh: "sk-key", expires: KEY_NEVER_EXPIRES };
   assert.deepEqual(await refreshKey(credentials), credentials);
   assert.throws(() => getApiKey({ access: "", refresh: "", expires: 0 }), /no API key/);
+});
+
+test("a key that can only reach non-chat models is accepted without claiming models", async () => {
+  const progress: string[] = [];
+  const credentials = await createKeyLogin({
+    fetchCatalog: async () => [{ id: "video-only", architecture: { output_modalities: ["video"] } }],
+  })(callbacks(["sk-video"], progress));
+  assert.equal(credentials.access, "sk-video");
+  assert.match(progress.join("\n"), /Key accepted, but the router listed no chat models/);
+});
+
+test("an auth.json that cannot be read falls back to the environment key", () => {
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-authdir-"));
+  const previous = {
+    agent: process.env.PI_CODING_AGENT_DIR,
+    key: process.env.OPENDESIGN_API_KEY,
+  };
+  // A directory where the file belongs: reading it raises EISDIR whatever the
+  // process user is, so this exercises the read failure rather than the parse.
+  mkdirSync(join(dir, "auth.json"));
+  process.env.PI_CODING_AGENT_DIR = dir;
+  process.env.OPENDESIGN_API_KEY = "sk-env";
+  try {
+    assert.equal(resolveApiKey(), "sk-env");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    if (previous.agent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous.agent;
+    if (previous.key === undefined) delete process.env.OPENDESIGN_API_KEY;
+    else process.env.OPENDESIGN_API_KEY = previous.key;
+  }
 });

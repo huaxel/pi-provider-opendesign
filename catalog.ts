@@ -56,13 +56,11 @@ export function resolveCatalogTimeoutMs(): number {
  * var, matching Pi's own precedence at request time.
  */
 export function resolveApiKey(): string | undefined {
-  try {
-    const stored = readStoredCredential(OPENDESIGN_PROVIDER);
-    const key = stored && "key" in stored ? stored.key : stored && "access" in stored ? stored.access : undefined;
-    if (typeof key === "string" && key.trim()) return key.trim();
-  } catch {
-    // A malformed or locked auth.json must not break extension loading.
-  }
+  // Pi's reader already returns undefined for a malformed, locked, or missing
+  // auth.json, so an unreadable credential degrades to the environment key here.
+  const stored = readStoredCredential(OPENDESIGN_PROVIDER);
+  const key = stored && "key" in stored ? stored.key : stored && "access" in stored ? stored.access : undefined;
+  if (typeof key === "string" && key.trim()) return key.trim();
   const env = process.env[OPENDESIGN_API_KEY_ENV]?.trim();
   return env ? env : undefined;
 }

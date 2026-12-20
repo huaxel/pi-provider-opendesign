@@ -22,6 +22,10 @@ First cut, unpublished.
   catalog job instead of stalling it until the runner limit.
 - `/opendesign-refresh` reports a registration failure and keeps the working catalog instead of leaving
   the command rejected.
+- `npm run coverage` reports V8 coverage with floors (99% lines, 88% branches) enforced on the oldest
+  supported Node in CI. Measuring it found three untested paths — a router answering with no usable
+  models, the disable switch, and a login that can only reach non-chat models — and one unreachable
+  `try/catch` that Pi's own credential reader had already made redundant.
 - `test/workflow.test.ts` asserts the publish workflow's invariants (tags only, pinned actions, no
   dependency install in the token job, tag matches the manifest, republish guard, post-publish poll) so a
   one-line regression cannot reintroduce a hole.

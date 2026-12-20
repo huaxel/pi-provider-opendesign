@@ -141,6 +141,38 @@ test("catalog snapshots round-trip and reject junk", () => {
   assert.equal(readCachedCatalog(path), undefined);
 });
 
+test("a router that answers with no usable models never registers nothing", async () => {
+  // A 200 with an empty or all-video list is not a network failure, so it would
+  // not reach the catch: without this branch being exercised, a router change
+  // could register zero models and leave a provider with nothing to select.
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ data: [{ id: "video-only", architecture: { output_modalities: ["video"] } }] }));
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+  const path = tempCachePath();
+  const previous = process.env.OPENDESIGN_MODELS_CACHE;
+  process.env.OPENDESIGN_MODELS_CACHE = path;
+  try {
+    const withoutSnapshot = await loadCatalog({ apiKey: "sk-empty", baseUrl, timeoutMs: 2_000 });
+    assert.equal(withoutSnapshot.source, "fallback");
+    assert.match(withoutSnapshot.warning ?? "", /router returned no models/);
+    assert.deepEqual(withoutSnapshot.models.map((model) => model.id).sort(), ROUTER_MODELS.map((model) => model.id).sort());
+
+    writeCachedCatalog([deepseek], path, { apiKey: "sk-empty", baseUrl });
+    const withSnapshot = await loadCatalog({ apiKey: "sk-empty", baseUrl, timeoutMs: 2_000 });
+    assert.equal(withSnapshot.source, "cache");
+    assert.deepEqual(withSnapshot.models.map((model) => model.id), ["deepseek-v4.1-flash"]);
+    assert.match(withSnapshot.warning ?? "", /router returned no models; snapshot/);
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+    if (previous === undefined) delete process.env.OPENDESIGN_MODELS_CACHE;
+    else process.env.OPENDESIGN_MODELS_CACHE = previous;
+  }
+});
+
 test("loadCatalog falls back through cache and catalog", async () => {
   const cache = tempCachePath();
   const env = process.env.OPENDESIGN_MODELS_CACHE;
