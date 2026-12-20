@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { writeCachedCatalog } from "../catalog.ts";
 import opendesign from "../index.ts";
 import { OPENDESIGN_API_KEY_ENV, OPENDESIGN_BASE_URL, OPENDESIGN_PROVIDER, ROUTER_MODELS } from "../models.ts";
 
@@ -207,6 +208,100 @@ test("/opendesign-refresh re-registers the provider with the fresh catalog", asy
       ["OPENDESIGN_MODEL", previous.model],
       ["OPENDESIGN_MODELS_CACHE", previous.cache],
       ["OPENDESIGN_BASE_URL", previous.base],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("a cached catalog refuses a pin the router does not offer", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-cache-pin-"));
+  const previous = {
+    key: process.env.OPENDESIGN_API_KEY,
+    model: process.env.OPENDESIGN_MODEL,
+    cache: process.env.OPENDESIGN_MODELS_CACHE,
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
+  process.env.OPENDESIGN_API_KEY = "sk-cached";
+  process.env.OPENDESIGN_MODEL = "gpt-6.3-astra";
+  const cache = join(dir, "models.json");
+  process.env.OPENDESIGN_MODELS_CACHE = cache;
+  // An isolated agent dir, so a real stored /login credential on this machine
+  // cannot outrank the environment key and change which snapshot matches.
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  try {
+    writeCachedCatalog([ROUTER_MODELS[0]!], cache, { apiKey: "sk-cached" });
+    // The snapshot comes from this key, so it counts as a discovered catalog:
+    // an unlisted pin must be refused rather than registered into a 403.
+    await assert.rejects(() => opendesign(fakePi().pi as never), /not offered to this API key/);
+  } finally {
+    globalThis.fetch = realFetch;
+    rmSync(dir, { recursive: true, force: true });
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    for (const [name, value] of [
+      ["OPENDESIGN_API_KEY", previous.key],
+      ["OPENDESIGN_MODEL", previous.model],
+      ["OPENDESIGN_MODELS_CACHE", previous.cache],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("a refresh that cannot register reports the failure and keeps the working catalog", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-refresh-fail-"));
+  const previous = {
+    key: process.env.OPENDESIGN_API_KEY,
+    model: process.env.OPENDESIGN_MODEL,
+    cache: process.env.OPENDESIGN_MODELS_CACHE,
+  };
+  process.env.OPENDESIGN_API_KEY = "sk-refresh-fail";
+  // Pinned to a model the live router will not list: allowed from the fallback
+  // at startup, refused once discovery succeeds.
+  process.env.OPENDESIGN_MODEL = "gpt-6.3-astra";
+  process.env.OPENDESIGN_MODELS_CACHE = join(dir, "models.json");
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
+  try {
+    const { pi, providers, handlers } = fakePi();
+    await opendesign(pi as never);
+    assert.equal(providers.length, 1);
+
+    globalThis.fetch = (async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: [
+          {
+            id: "deepseek-v4.1-flash",
+            context_length: 1_048_000,
+            max_completion_tokens: 128_000,
+            architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+          },
+        ],
+      }),
+    })) as unknown as typeof fetch;
+
+    const { notifications } = await runCommand(handlers, "opendesign-refresh");
+    assert.equal(providers.length, 1, "a failed refresh must not replace the registration");
+    assert.match(notifications[0]?.message ?? "", /refresh failed: .*not offered to this API key/);
+    assert.equal(notifications[0]?.level, "error");
+  } finally {
+    globalThis.fetch = realFetch;
+    rmSync(dir, { recursive: true, force: true });
+    for (const [name, value] of [
+      ["OPENDESIGN_API_KEY", previous.key],
+      ["OPENDESIGN_MODEL", previous.model],
+      ["OPENDESIGN_MODELS_CACHE", previous.cache],
     ] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

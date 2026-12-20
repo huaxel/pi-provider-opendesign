@@ -107,9 +107,16 @@ export default async function opendesign(pi: ExtensionAPI): Promise<void> {
     description: "Refresh the OpenDesign Router model catalog",
     handler: async (_args, ctx) => {
       await ctx.waitForIdle();
-      const fresh = await loadCatalog({ apiKey: resolveApiKey(), baseUrl, timeoutMs: resolveCatalogTimeoutMs() });
-      register(fresh.models, fresh.source);
-      ctx.ui.notify(`OpenDesign catalog refreshed: ${fresh.models.length} models (${fresh.source}).`, "info");
+      // A refresh can fail at registration (a pin the router no longer offers,
+      // for example). Report it and keep the working catalog instead of leaving
+      // the command rejected and the session on a stale list.
+      try {
+        const fresh = await loadCatalog({ apiKey: resolveApiKey(), baseUrl, timeoutMs: resolveCatalogTimeoutMs() });
+        register(fresh.models, fresh.source);
+        ctx.ui.notify(`OpenDesign catalog refreshed: ${fresh.models.length} models (${fresh.source}).`, "info");
+      } catch (error) {
+        ctx.ui.notify(`OpenDesign catalog refresh failed: ${(error as Error).message}`, "error");
+      }
     },
   });
 }

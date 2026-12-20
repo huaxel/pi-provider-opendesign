@@ -7,8 +7,11 @@ import { afterEach, test } from "node:test";
 import { createServer } from "node:http";
 
 import {
+  DEFAULT_CONTEXT_WINDOW,
+  DEFAULT_MAX_TOKENS,
   catalogCachePath,
   describeCacheAge,
+  snapshotMatches,
   familyKey,
   priceForModel,
   resolveCatalogTimeoutMs,
@@ -16,6 +19,7 @@ import {
   loadCatalog,
   mergeCatalog,
   readCachedCatalog,
+  fingerprint,
   resolveApiKey,
   selectModels,
   toModelConfig,
@@ -63,7 +67,7 @@ test("a completion cap above the context window is clamped", () => {
   assert.deepEqual(model.input, ["text"]);
 });
 
-test("merge keeps callable models, drops disabled and useless ones", () => {
+test("merge keeps every callable model, dropping only disabled or non-chat ones", () => {
   const models = mergeCatalog(
     [
       LIVE,
@@ -74,12 +78,16 @@ test("merge keeps callable models, drops disabled and useless ones", () => {
     ],
     ROUTER_MODELS,
   );
+  // A model the router lists is entitled; hiding it because a field is missing
+  // would be worse than offering it with a conservative window.
   assert.deepEqual(
     models.map((model) => model.id),
-    ["deepseek-v4.1-flash", "unknown-but-fine"],
+    ["deepseek-v4.1-flash", "no-context", "unknown-but-fine"],
   );
   const unknown = models.find((model) => model.id === "unknown-but-fine");
   assert.deepEqual(unknown?.cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  const noContext = models.find((model) => model.id === "no-context");
+  assert.equal(noContext?.contextWindow, DEFAULT_CONTEXT_WINDOW);
 });
 
 test("pinning resolves from live first, then the fallback catalog", () => {
@@ -358,4 +366,84 @@ test("a snapshot is written atomically and leaves no debris behind", () => {
   const truncated = join(dir, "truncated.json");
   writeFileSync(truncated, '{"savedAt": 1, "models": [{"id": "x"');
   assert.equal(readCachedCatalog(truncated), undefined);
+});
+
+test("a live entry without a completion cap gets a conservative one, not the marketing figure", () => {
+  // The pages advertise 393K for deepseek; the API enforces 128K. Borrowing the
+  // catalog number here would put the overstatement back into the live path.
+  const model = toModelConfig({ id: "deepseek-v4.1-flash", context_length: 1_048_000 });
+  assert.equal(model.contextWindow, 1_048_000);
+  assert.equal(model.maxTokens, DEFAULT_MAX_TOKENS);
+
+  // A model the catalog has never seen stays callable instead of disappearing.
+  const merged = mergeCatalog([{ id: "brand-new-model", context_length: 200_000 }]);
+  assert.deepEqual(merged.map((entry) => entry.id), ["brand-new-model"]);
+  assert.equal(merged[0]?.maxTokens, DEFAULT_MAX_TOKENS);
+
+  // Zero is treated as unstated, not as a limit worth zero tokens.
+  const zeroed = mergeCatalog([{ id: "deepseek-v4.1-flash", context_length: 0, max_completion_tokens: 0 }]);
+  assert.equal(zeroed.length, 1);
+  assert.equal(zeroed[0]?.maxTokens, DEFAULT_MAX_TOKENS);
+  assert.equal(zeroed[0]?.contextWindow, deepseek?.contextWindow);
+});
+
+test("non-chat and disabled entries are dropped during the merge", () => {
+  const merged = mergeCatalog([
+    { id: "video-model", context_length: 8_000, architecture: { input_modalities: ["text"], output_modalities: ["video"] } },
+    { id: "disabled-model", context_length: 8_000, enabled: false },
+    { id: "chat-model", context_length: 8_000, architecture: { input_modalities: ["text"], output_modalities: ["text"] } },
+  ]);
+  assert.deepEqual(merged.map((entry) => entry.id), ["chat-model"]);
+});
+
+test("discovery sends the bearer token to /models, tolerating a trailing slash", async () => {
+  const seen: Array<{ url?: string; authorization?: string }> = [];
+  const server = createServer((request, response) => {
+    seen.push({ url: request.url, authorization: request.headers.authorization });
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ data: [{ id: "m", context_length: 1_000, max_completion_tokens: 100 }] }));
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+  try {
+    await fetchLiveCatalog({ apiKey: "sk-bearer", baseUrl: `${baseUrl}/` });
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+  }
+  assert.equal(seen[0]?.url, "/models");
+  assert.equal(seen[0]?.authorization, "Bearer sk-bearer");
+});
+
+test("a snapshot is bound to its base URL and key, and serves an unauthenticated start", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-cache-binding-"));
+  const path = join(dir, "models.json");
+  const previous = process.env.OPENDESIGN_MODELS_CACHE;
+  process.env.OPENDESIGN_MODELS_CACHE = path;
+  const one = { apiKey: "sk-one", baseUrl: "https://router.example/v1" };
+  try {
+    writeCachedCatalog([deepseek], path, one);
+    const snapshot = readCachedCatalog(path);
+    assert.equal(snapshot?.baseUrl, one.baseUrl);
+    assert.equal(snapshot?.keyFingerprint, fingerprint(one.apiKey));
+    assert.ok(!JSON.stringify(snapshot).includes(one.apiKey), "the key itself must never be stored");
+
+    assert.equal(snapshotMatches(snapshot, one), true);
+    assert.equal(snapshotMatches(snapshot, { ...one, apiKey: "sk-two" }), false);
+    assert.equal(snapshotMatches(snapshot, { ...one, baseUrl: "https://other/v1" }), false);
+    // No credential to compare yet: the list is still better than marketing numbers.
+    assert.equal(snapshotMatches(snapshot, { baseUrl: one.baseUrl }), true);
+
+    const unauthenticated = await loadCatalog({ baseUrl: one.baseUrl });
+    assert.equal(unauthenticated.source, "cache");
+    assert.equal(unauthenticated.models.length, 1);
+    assert.match(unauthenticated.warning ?? "", /no API key/);
+
+    // Another key must not inherit this account's entitled set.
+    const otherKey = await loadCatalog({ apiKey: "sk-two", baseUrl: one.baseUrl, timeoutMs: 300 });
+    assert.equal(otherKey.source, "fallback");
+  } finally {
+    if (previous === undefined) delete process.env.OPENDESIGN_MODELS_CACHE;
+    else process.env.OPENDESIGN_MODELS_CACHE = previous;
+  }
 });

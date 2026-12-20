@@ -110,6 +110,40 @@ test("a discounted page uses the router price, not the list price", () => {
   assert.equal(model.maxTokens, 393_216);
 });
 
+test("a discounted cache-write rate uses the router price too", () => {
+  // Read and write are both discounted on these pages: list price first, router
+  // price second. Taking the first write value would ship an inflated rate.
+  const discountedWrite = page([
+    "Models",
+    "/",
+    "Kimmy",
+    "/",
+    "Kimmy K2.7 Code",
+    "Kimmy K2.7 Code",
+    "LLM",
+    "kimi-k2.7-code",
+    "Copy ID",
+    "Context Window",
+    "256K",
+    "Max output 32K",
+    "In / Out Price",
+    "$7.6 / $38",
+    "$3.8 / $19",
+    "USD / 1M · OpenDesign Router -50%",
+    "Cache Read",
+    "$0.38",
+    "$0.19 (-50%)",
+    "Write",
+    "$12.5",
+    "$10",
+    "Max Output",
+    "32,768",
+  ]);
+  const model = parseModelPage("kimi-k2.7-code", discountedWrite);
+  assert.ok(model);
+  assert.deepEqual(model.cost, { input: 3.8, output: 19, cacheRead: 0.19, cacheWrite: 10 });
+});
+
 test("non-chat pages and pages missing a needed figure are rejected", () => {
   const video = page([
     "Alibaba",

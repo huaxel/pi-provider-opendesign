@@ -79,18 +79,23 @@ export function parseModelPage(slug, html) {
   const [priceIn, priceOut] = (price ?? "").split("/").map(money);
 
   const cacheIndex = indexOf(lines, (line) => line === "Cache Read");
-  // Discounted pages list the list price first and the router price second.
+  // Discounted pages list the list price first and the router price second, so
+  // the last value in each run is what the router charges. Read and write must
+  // follow the same rule, or a discounted model ships one inflated rate.
   let cacheCursor = cacheIndex >= 0 ? cacheIndex + 1 : -1;
   let cacheRead;
+  let cacheWrite;
   if (cacheCursor >= 0) {
     while (cacheCursor < lines.length && lines[cacheCursor].startsWith("$")) {
       cacheRead = money(lines[cacheCursor]);
       cacheCursor += 1;
     }
     if (lines[cacheCursor] === "Write") cacheCursor += 1;
+    while (cacheCursor < lines.length && lines[cacheCursor].startsWith("$")) {
+      cacheWrite = money(lines[cacheCursor]);
+      cacheCursor += 1;
+    }
   }
-  const cacheWrite =
-    cacheCursor >= 0 && lines[cacheCursor]?.startsWith("$") ? money(lines[cacheCursor]) : undefined;
 
   const ctxIndex = indexOf(lines, (line) => line === "Context Window");
   const ctxRaw = ctxIndex >= 0 ? lines[ctxIndex + 1] : undefined;

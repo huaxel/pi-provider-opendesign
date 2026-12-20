@@ -4,6 +4,21 @@
 
 First cut, unpublished.
 
+- Live limits no longer borrow the marketing figures: a completion cap the router omits falls back to
+  16,384 and an unstated window to the catalog's value or 32,768, so a model the catalog has never seen
+  is registered instead of dropped. Previously a missing cap produced either the overstated 393K or a
+  silently missing model.
+- Cache-write prices now take the router rate like every other price; 12 discounted models had shipped
+  the list rate (up to 33% high).
+- A snapshot is bound to its base URL and a hash prefix of the key that wrote it, and is used on a start
+  before `/login` too. Another account's snapshot is no longer reused.
+- `refresh-models.mjs` refuses to drop an id the existing catalog has, so a page that stops parsing
+  cannot shrink the catalog while the drift check stays green.
+- `/opendesign-refresh` reports a registration failure and keeps the working catalog instead of leaving
+  the command rejected.
+- `publish.yml` lost `workflow_dispatch` (a manual run could publish an arbitrary branch's version),
+  no longer installs dependencies in the job that mints the npm token, and refuses a tag that does not
+  match `package.json`.
 - Registers the OpenDesign Router (`https://amr-link.open-design.ai/v1`) as an OpenAI-compatible
   provider with an API-key `/login`.
 - Discovers the catalog from `GET /v1/models` at load, so limits match what the API enforces. The

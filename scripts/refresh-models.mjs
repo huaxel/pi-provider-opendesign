@@ -72,14 +72,31 @@ if (models.length < MIN_MODELS) {
   throw new Error(`only ${models.length} chat models parsed; refusing to rewrite the catalog`);
 }
 
-const output = renderModelsModule(models, { source: MODELS_PAGE });
-
 let current;
 try {
   current = await readFile(OUTPUT, "utf8");
 } catch {
   current = undefined;
 }
+
+// The floor alone would let a third of the catalog vanish: a page that stops
+// parsing (a renamed price block, a layout change) is indistinguishable from a
+// deleted model, and the weekly drift check then agrees with the shrunken file.
+// An id the catalog already knows must still be there; removing a model has to
+// be a deliberate edit.
+if (current) {
+  const known = [...current.matchAll(/^    id: "([^"]+)",$/gm)].map((match) => match[1]);
+  const fresh = new Set(models.map((model) => model.id));
+  const lost = known.filter((id) => !fresh.has(id));
+  if (lost.length > 0) {
+    throw new Error(
+      `refusing to drop ${lost.length} model(s) the catalog already has: ${lost.join(", ")}. ` +
+        "A page that no longer parses looks like a removal; fix the parser, or delete the ids from models.ts deliberately.",
+    );
+  }
+}
+
+const output = renderModelsModule(models, { source: MODELS_PAGE });
 
 if (current === output) {
   console.log(`models.ts is up to date (${models.length} models)`);

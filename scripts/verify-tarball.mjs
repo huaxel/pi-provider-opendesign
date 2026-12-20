@@ -65,6 +65,11 @@ try {
   for (const file of REQUIRED) {
     if (!existsSync(join(installed, file))) fail(`${file} is missing from the tarball`);
   }
+  // Development tooling must not ship: `files` excludes it, and that exclusion
+  // is the kind of entry that silently stops working.
+  if (existsSync(join(installed, "scripts", "verify-tarball.mjs"))) {
+    fail("scripts/verify-tarball.mjs is development tooling and must not be published");
+  }
   // The generator is documented as runnable from the package, so its helpers must ship too.
   const libDir = join(installed, "scripts", "lib");
   if (!existsSync(libDir) || readdirSync(libDir).length === 0) fail("scripts/lib is empty in the tarball");

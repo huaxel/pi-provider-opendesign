@@ -17,8 +17,13 @@ Resolution order:
 
 1. **Live** `GET /v1/models` with the stored or environment key.
 2. **Snapshot** of the last successful discovery, written to `opendesign-models.json` in the Pi agent
-   directory (so an offline start still lists the right models).
+   directory. It is used whenever the router cannot answer, including a start before `/login`, so an
+   offline or unauthenticated start still shows the real limits.
 3. **Generated catalog** in `models.ts`, from the router's public model pages.
+
+A limit the router omits is never filled from the marketing page: the completion cap falls back to
+16,384 and an unstated context window to the catalog's figure or 32,768, so a real model stays callable
+without inheriting an overstated number.
 
 Prices are the exception: `/v1/models` carries no numeric price, so per-1M rates always come from the
 generated catalog. An id the catalog has not seen yet borrows the price of the single sibling in its
@@ -26,12 +31,16 @@ version family (`muse-ember-1.1` takes `muse-ember-1.0`'s rates); a family with 
 id with no sibling, reports zero cost and a `price unknown` label rather than a guessed rate. Non-chat
 entries (e.g. the `magi-2` video generator) are not registered.
 
-The snapshot records when it was written. A snapshot older than a week is still used (it beats the
-marketing figures), but the startup warning reports its age, and a snapshot in the older bare-array
-format is reported as having an unknown age. A `401`/`403` from discovery names the remedy: run
-`/login opendesign`.
+The snapshot records when it was written, the base URL it came from, and a hash prefix of the key that
+produced it (never the key itself). A snapshot from another key or another router is ignored, so one
+account's entitled list cannot be served to another. A snapshot older than a week is still used (it
+beats the marketing figures) but the startup warning reports its age, and a snapshot in the older
+bare-array format is reported as having an unknown age. Discovery failures that are really auth
+failures (`401`/`403`) name the remedy: run `/login opendesign`.
 
-`/opendesign-refresh` re-runs discovery mid-session.
+`/opendesign-refresh` re-runs discovery mid-session. If the fresh catalog cannot be registered (for
+example a pinned model the router no longer offers), it reports the failure and keeps the working
+catalog instead of leaving the session without a provider.
 
 ### Generated catalog
 
@@ -40,8 +49,10 @@ npm run refresh-models   # rewrite models.ts from router.open-design.ai/models/
 npm run check-models     # exit 1 when models.ts is stale
 ```
 
-The script refuses to write a catalog that lost most models or contains duplicate ids, so a markup
-change on the site fails loudly instead of shipping an empty provider. The catalog supplies names,
+The script refuses to write a catalog that lost most models, contains duplicate ids, or drops an id the
+existing `models.ts` already has — the last one matters because a page that stops parsing looks exactly
+like a deleted model, and the weekly drift check would then agree with the shrunken file. Removing a
+model has to be a deliberate edit. The catalog supplies names,
 prices, and the offline model list; its token limits are advisory because live discovery overrides
 them. Parsing lives in `scripts/lib/catalog-parse.mjs` and is fixture-tested, so a page that loses its
 price block or limits is rejected rather than half-parsed.
@@ -74,6 +85,10 @@ Pi offers two entries: **OpenDesign (API key)** validates the pasted key against
 before storing it, so a wrong or revoked key fails at login instead of on your first request; the plain
 API-key entry stores it unvalidated. Either way the key lands in `auth.json`, takes precedence over the
 environment, and powers startup discovery.
+
+One upstream limitation: Pi runs the validating prompt as an ordinary text field, so the key is visible
+while you paste it, unlike the plain entry's masked input. If that matters to you, use the plain entry
+and let the first request or `/opendesign-refresh` do the validating.
 
 `OPENDESIGN_API_KEY` works too, for CI or a shell-only session:
 
@@ -109,15 +124,17 @@ npm run smoke            # load the extension through the real Pi CLI
 npm run check-tarball    # pack, extract, and load the artifact through the CLI
 ```
 
-`test/catalog.test.ts` covers the merge rules (live limits over marketing limits, completion caps
-clamped to the context window, disabled and non-chat entries dropped, family pricing, `price unknown`
-labelling), snapshot ages and atomic writes, the cache round-trip, the timeout clamp, and the live → cache → catalog fallback chain with
-a stubbed fetch. `test/auth.test.ts` covers login validation, its failure modes, and the credential
+`test/catalog.test.ts` covers the merge rules (router limits only, conservative defaults for a field the
+router omits, caps clamped to the window, disabled and non-chat entries dropped, family pricing,
+`price unknown` labelling), the bearer request and a trailing-slash base URL, snapshot ages, binding
+and atomic writes, the cache round-trip, the timeout clamp, and the live → cache → catalog chain with a
+stubbed fetch. `test/auth.test.ts` covers login validation, its failure modes, and the credential
 helpers. `test/parse.test.ts` covers the scraper against page fixtures: official-list and discounted
 pages, missing price or limit blocks, non-chat pages, and the catalog index. `test/provider.test.ts`
 covers both auth surfaces, pinning, and `/opendesign-refresh` by running its handler the way Pi does:
-a live refresh re-registers the router's list, a failure re-registers from the snapshot, and with no
-snapshot it re-registers the shipped catalog — waiting for idle first, and reporting the source.
+a live refresh re-registers the router's list, a failure re-registers from the snapshot, with no
+snapshot it re-registers the shipped catalog, and a refresh that cannot register reports the error and
+keeps the working catalog — waiting for idle first, and reporting the source.
 
 `test/smoke.mjs` is the end-to-end check. It writes a throwaway agent directory that lists `index.ts`
 as an extension and runs the real `pi --list-models` against a fake router on `127.0.0.1`:
@@ -160,3 +177,8 @@ Tags publish; nothing else does.
 Trusted publishing requires a first publish that exists on the registry, so the very first version goes
 out by hand (`npm publish --access public`), with the trusted publisher then configured on npmjs.com for
 this repository and `publish.yml`.
+
+There is no `workflow_dispatch`: a manual run could publish whatever version an arbitrary branch
+carries. The verify job also refuses a tag whose name does not match `package.json` (`v0.2.0` must
+carry `0.2.0`), and the publish job installs no dependencies — the only job that can mint an npm token
+does not run third-party install scripts.

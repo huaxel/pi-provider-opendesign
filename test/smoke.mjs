@@ -132,6 +132,7 @@ function expectIds(result, expected, label) {
 
 async function main() {
   const router = await startFakeRouter();
+  const liveUrl = router.url;
   try {
     const live = await run({ OPENDESIGN_BASE_URL: router.url });
     if (live.status !== 0) fail(`live CLI exited ${live.status}`, live);
@@ -144,8 +145,10 @@ async function main() {
     await router.close();
   }
 
-  // Router gone, snapshot present: the same catalog must load without a request.
-  const cached = await run();
+  // Router gone, snapshot present: the same base URL and key must load the
+  // snapshot without a request. A different base URL is a different catalog, so
+  // the port stays the one the snapshot was discovered from.
+  const cached = await run({ OPENDESIGN_BASE_URL: liveUrl });
   if (cached.status !== 0) fail(`cached CLI exited ${cached.status}`, cached);
   if (!/cache catalog/.test(cached.output)) fail("expected the cached catalog to be used", cached);
   expectIds(cached, LIVE_IDS, "cached catalog");

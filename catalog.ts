@@ -11,6 +11,7 @@
  * generated catalog, keyed by model id.
  */
 import { getAgentDir, readStoredCredential } from "@earendil-works/pi-coding-agent";
+import { createHash } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -95,15 +96,32 @@ export function priceForModel(
   return siblings.length === 1 ? siblings[0] : undefined;
 }
 
-/** Build a provider model from a live entry, borrowing names and prices. */
+/** Used when the router and the catalog both leave the window unstated. */
+export const DEFAULT_CONTEXT_WINDOW = 32_768;
+/** Pi's own default when a model does not state a completion cap. */
+export const DEFAULT_MAX_TOKENS = 16_384;
+
+function positive(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+/**
+ * Build a provider model from a live entry, borrowing names and prices.
+ *
+ * Token limits come from the router only. The catalog's figures are marketing
+ * numbers the router overstates, so borrowing them here would reintroduce the
+ * error live discovery exists to remove; a field the router omits gets a
+ * conservative cap instead.
+ */
 export function toModelConfig(
   info: LiveModelInfo,
   catalog: readonly RouterChatModel[] = ROUTER_MODELS,
 ): RouterChatModel {
   const exact = catalog.find((model) => model.id === info.id);
   const priced = exact ?? priceForModel(info.id, catalog);
-  const contextWindow = info.context_length ?? info.metadata?.context_limit ?? exact?.contextWindow ?? 0;
-  const requested = info.max_completion_tokens ?? info.metadata?.output_budget ?? exact?.maxTokens ?? 0;
+  const contextWindow =
+    positive(info.context_length) ?? positive(info.metadata?.context_limit) ?? positive(exact?.contextWindow) ?? DEFAULT_CONTEXT_WINDOW;
+  const requested = positive(info.max_completion_tokens) ?? positive(info.metadata?.output_budget);
   return {
     id: info.id,
     name: exact?.name ?? info.id,
@@ -112,7 +130,7 @@ export function toModelConfig(
     cost: priced?.cost ?? ZERO_COST,
     ...(priced ? {} : { label: "price unknown" }),
     contextWindow,
-    maxTokens: Math.min(requested, contextWindow),
+    maxTokens: Math.min(requested ?? DEFAULT_MAX_TOKENS, contextWindow),
   };
 }
 
@@ -180,7 +198,35 @@ export function catalogCachePath(): string {
 /** A snapshot older than this is still used, but reported as stale. */
 export const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-export type CatalogSnapshot = { models: RouterChatModel[]; savedAt?: number };
+export type CatalogSnapshot = {
+  models: RouterChatModel[];
+  savedAt?: number;
+  /** Base URL the snapshot was discovered from. */
+  baseUrl?: string;
+  /** Hash prefix of the key that discovered it, so another account's list is not reused. */
+  keyFingerprint?: string;
+};
+
+/**
+ * Whether a snapshot may be reused for this key.
+ *
+ * A snapshot written before binding existed has neither field and is accepted
+ * once; the next successful discovery binds it. An unauthenticated start has no
+ * identity to compare, so it uses the list and lets the first request decide.
+ */
+export function snapshotMatches(
+  snapshot: CatalogSnapshot,
+  options: { baseUrl?: string; apiKey?: string } = {},
+): boolean {
+  if (snapshot.baseUrl && snapshot.baseUrl !== (options.baseUrl ?? resolveBaseUrl())) return false;
+  if (!snapshot.keyFingerprint || !options.apiKey) return true;
+  return snapshot.keyFingerprint === fingerprint(options.apiKey);
+}
+
+/** Key identity for snapshot binding. The key itself is never written. */
+export function fingerprint(apiKey: string): string {
+  return createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
+}
 
 function isModelConfig(value: unknown): value is RouterChatModel {
   const model = value as RouterChatModel;
@@ -209,12 +255,14 @@ export function readCachedCatalog(path = catalogCachePath()): CatalogSnapshot | 
       return models.length > 0 ? { models } : undefined;
     }
     if (typeof parsed !== "object" || parsed === null) return undefined;
-    const record = parsed as { models?: unknown; savedAt?: unknown };
+    const record = parsed as { models?: unknown; savedAt?: unknown; baseUrl?: unknown; keyFingerprint?: unknown };
     if (!Array.isArray(record.models)) return undefined;
     const models = record.models.filter(isModelConfig);
     if (models.length === 0) return undefined;
     const savedAt = typeof record.savedAt === "number" && Number.isFinite(record.savedAt) ? record.savedAt : undefined;
-    return { models, savedAt };
+    const baseUrl = typeof record.baseUrl === "string" ? record.baseUrl : undefined;
+    const keyFingerprint = typeof record.keyFingerprint === "string" ? record.keyFingerprint : undefined;
+    return { models, savedAt, baseUrl, keyFingerprint };
   } catch {
     return undefined;
   }
@@ -225,10 +273,20 @@ export function readCachedCatalog(path = catalogCachePath()): CatalogSnapshot | 
  * process must not leave a half-written file that later reads as no snapshot at
  * all. The rename within one directory is the atomic step.
  */
-export function writeCachedCatalog(models: readonly RouterChatModel[], path = catalogCachePath()): void {
+export function writeCachedCatalog(
+  models: readonly RouterChatModel[],
+  path = catalogCachePath(),
+  binding: { baseUrl?: string; apiKey?: string } = {},
+): void {
   const temporary = `${path}.${process.pid}.tmp`;
+  const record = {
+    savedAt: Date.now(),
+    baseUrl: binding.baseUrl ?? resolveBaseUrl(),
+    ...(binding.apiKey ? { keyFingerprint: fingerprint(binding.apiKey) } : {}),
+    models,
+  };
   try {
-    writeFileSync(temporary, `${JSON.stringify({ savedAt: Date.now(), models }, null, 1)}\n`);
+    writeFileSync(temporary, `${JSON.stringify(record, null, 1)}\n`);
     renameSync(temporary, path);
   } catch (error) {
     try {
@@ -258,20 +316,43 @@ export async function loadCatalog(options: {
   signal?: AbortSignal;
   timeoutMs?: number;
 }): Promise<{ models: RouterChatModel[]; source: "live" | "cache" | "fallback"; warning?: string }> {
+  // A snapshot is better than the marketing catalog even before /login, so it
+  // is consulted on every path, not only after a failed request.
+  const reusable = (): CatalogSnapshot | undefined => {
+    const cached = readCachedCatalog();
+    return cached && snapshotMatches(cached, options) ? cached : undefined;
+  };
+
   if (!options.apiKey) {
+    const cached = reusable();
+    if (cached) {
+      return {
+        models: cached.models,
+        source: "cache",
+        warning: `no API key; ${describeCacheAge(cached.savedAt)}`,
+      };
+    }
     return { models: [...ROUTER_MODELS], source: "fallback" };
   }
   try {
     const live = await fetchLiveCatalog(options as { apiKey: string } & typeof options);
     const models = mergeCatalog(live);
     if (models.length === 0) {
+      const cached = reusable();
+      if (cached) {
+        return {
+          models: cached.models,
+          source: "cache",
+          warning: `router returned no models; ${describeCacheAge(cached.savedAt)}`,
+        };
+      }
       return { models: [...ROUTER_MODELS], source: "fallback", warning: "router returned no models" };
     }
-    writeCachedCatalog(models);
+    writeCachedCatalog(models, catalogCachePath(), { baseUrl: options.baseUrl, apiKey: options.apiKey });
     return { models, source: "live" };
   } catch (error) {
     const reason = (error as Error).message;
-    const cached = readCachedCatalog();
+    const cached = reusable();
     if (cached) {
       return { models: cached.models, source: "cache", warning: `${reason}; ${describeCacheAge(cached.savedAt)}` };
     }
