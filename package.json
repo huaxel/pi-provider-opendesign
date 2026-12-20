@@ -33,6 +33,7 @@
     "auth.ts",
     "models.ts",
     "scripts/",
+    "!scripts/verify-tarball.mjs",
     "CHANGELOG.md",
     "README.md",
     "LICENSE"
