@@ -1,11 +1,12 @@
 name: Publish to npm
 
 # Tag-triggered only: publishing a version is irreversible, so it happens on a
-# reviewed tag rather than on every push. Nothing here runs without that tag.
+# reviewed tag rather than on every push. There is deliberately no
+# workflow_dispatch: a manual run could publish whatever version an arbitrary
+# branch happens to carry.
 on:
   push:
     tags: ['v*.*.*']
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,6 +29,14 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Tag matches the manifest version
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json $VERSION; bump one of them."
+            exit 1
+          fi
       - run: npm ci
       - run: npm run check
       # The published tarball comes from the committed tree, so an uncommitted
@@ -51,7 +60,10 @@ jobs:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
-      - run: npm ci
+      # No `npm ci` in this job: it can mint an npm token, so it must not run
+      # dependency install scripts with that authority. `npm publish` needs no
+      # node_modules here (the package defines no prepack or prepare step), and
+      # the verify job above already installed and exercised the full gate.
       - name: Refuse to republish an existing version
         run: |
           set -euo pipefail
