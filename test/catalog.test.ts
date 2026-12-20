@@ -234,6 +234,65 @@ test("fetchLiveCatalog reports HTTP failures", async () => {
   }
 });
 
+test("the vision override widens only the ids named, without touching the catalog", () => {
+  const ids = parseVisionOverrides(" glm-5.4, deepseek-v4-flash\nminimax-m4 ");
+  assert.deepEqual(ids, ["glm-5.4", "deepseek-v4-flash", "minimax-m4"]);
+
+  const widened = applyVisionOverride(ROUTER_MODELS, ["glm-5.4"]);
+  assert.deepEqual(widened.find((model) => model.id === "glm-5.4")?.input, ["text", "image"]);
+  assert.deepEqual(widened.find((model) => model.id === "deepseek-v4-flash")?.input, ["text"]);
+  // The module-level catalog is shared with every caller, so the override must
+  // build a new object rather than edit the shipped one.
+  assert.deepEqual(ROUTER_MODELS.find((model) => model.id === "glm-5.4")?.input, ["text"]);
+
+  const twice = applyVisionOverride(widened, ["glm-5.4", "deepseek-v4.1-flash"]);
+  assert.deepEqual(twice.find((model) => model.id === "glm-5.4")?.input, ["text", "image"]);
+  assert.deepEqual(twice.find((model) => model.id === "deepseek-v4.1-flash")?.input, ["text", "image"]);
+
+  assert.equal(applyVisionOverride(ROUTER_MODELS, []).length, ROUTER_MODELS.length);
+  assert.deepEqual(parseVisionOverrides(undefined), []);
+  assert.deepEqual(parseVisionOverrides("  , "), []);
+  assert.deepEqual(parseVisionOverrides("GLM-5.4"), ["GLM-5.4"], "ids are matched case-sensitively");
+  assert.deepEqual(unknownVisionIds(ROUTER_MODELS, ["glm-5.4", "not-a-model", "GLM-5.4"]), [
+    "not-a-model",
+    "GLM-5.4",
+  ]);
+
+});
+
+test("the snapshot stores the router's own modalities, never a widened set", async () => {
+  // The override is a per-session decision. If it ever moved into loadCatalog,
+  // the widened set would be cached and would outlive the environment variable
+  // that justified it.
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify({
+        data: [{ id: "glm-5.4", context_length: 1_000_000, max_completion_tokens: 32_000, architecture: { input_modalities: ["text"], output_modalities: ["text"] } }],
+      }),
+    );
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+  const path = tempCachePath();
+  const previous = process.env.OPENDESIGN_MODELS_CACHE;
+  process.env.OPENDESIGN_MODELS_CACHE = path;
+  try {
+    const catalog = await loadCatalog({ apiKey: "sk-modalities", baseUrl, timeoutMs: 2_000 });
+    assert.equal(catalog.source, "live");
+    assert.deepEqual(catalog.models[0]?.input, ["text"]);
+    assert.deepEqual(readCachedCatalog(path)?.models[0]?.input, ["text"]);
+    // Widening happens after discovery, in memory only.
+    assert.deepEqual(applyVisionOverride(catalog.models, ["glm-5.4"])[0]?.input, ["text", "image"]);
+    assert.deepEqual(readCachedCatalog(path)?.models[0]?.input, ["text"]);
+  } finally {
+    await new Promise<void>((done) => server.close(() => done()));
+    if (previous === undefined) delete process.env.OPENDESIGN_MODELS_CACHE;
+    else process.env.OPENDESIGN_MODELS_CACHE = previous;
+  }
+});
+
 test("unknown models borrow a price only from an unambiguous sibling", () => {
   assert.equal(familyKey("muse-ember-1.1"), "muse-ember");
   assert.equal(familyKey("deepseek-v4.1-flash-1214"), "deepseek-v4.1-flash");

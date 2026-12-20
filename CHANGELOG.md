@@ -37,6 +37,11 @@ First cut, unpublished.
   `"(image omitted: model does not support images)"` (`downgradeUnsupportedImages`), so `glm-5.4` answers
   `cannot-see`; with it the same turn answers `red,blue`. A blind model given the override answers
   `cannot-see` instead of inventing a description.
+- Fixed after an independent review of the vision override: a pin resolved from the generated catalog
+  bypassed the override (the user's verified model silently lost images while a warning claimed the id
+  was unknown), the unknown-id warning fired only at startup so a refresh could drop the model silently,
+  and the artifact gate compared only model counts so a different package with the same count would have
+  passed. The gate also gained child-process timeouts and now keeps npm's final output line.
 - `test/workflow.test.ts` asserts the publish workflow's invariants (tags only, pinned actions, no
   dependency install in the token job, tag matches the manifest, republish guard, post-publish poll) so a
   one-line regression cannot reintroduce a hole.

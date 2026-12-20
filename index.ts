@@ -84,18 +84,31 @@ export default async function opendesign(pi: ExtensionAPI): Promise<void> {
   const visionIds = parseVisionOverrides(process.env[OPENDESIGN_VISION_MODELS_ENV]);
 
   const register = (models: readonly RouterChatModel[], source: "live" | "cache" | "fallback"): void => {
+    // Both lists are widened: a pin the discovered list lacks resolves from the
+    // generated catalog, and skipping the override there would silently drop a
+    // capability the user named -- for the one model they pinned.
+    const chosen = selectModels(applyVisionOverride(models, visionIds), requested, {
+      fallback: applyVisionOverride(ROUTER_MODELS, visionIds),
+      // Entitlement is knowable only when a key discovered the list. A keyless
+      // start can neither prove nor disprove a pin, so refusing one there would
+      // break a session that has no way to check it.
+      allowUnlisted: source === "fallback" || !resolveApiKey(),
+    });
+    // Checked against what actually registered, and on every registration: a
+    // refresh can drop the model a stale id names, and a pin narrows the list.
+    const unknownVision = unknownVisionIds(chosen, visionIds);
+    if (unknownVision.length > 0) {
+      console.warn(
+        `[opendesign] OPENDESIGN_VISION_MODELS names ids this catalog does not register: ${unknownVision.join(", ")}`,
+      );
+    }
     pi.registerProvider(OPENDESIGN_PROVIDER, {
       name: "OpenDesign",
       baseUrl,
       apiKey: `$${OPENDESIGN_API_KEY_ENV}`,
       api: "openai-completions",
       headers: { "user-agent": "pi-provider-opendesign" },
-      // Entitlement is knowable only when a key discovered the list. A keyless
-      // start can neither prove nor disprove a pin, so refusing one there would
-      // break a session that has no way to check it.
-      models: selectModels(applyVisionOverride(models, visionIds), requested, {
-        allowUnlisted: source === "fallback" || !resolveApiKey(),
-      }),
+      models: chosen,
       // Router keys do not expire; validating login keeps a bad key from
       // surfacing as a 401 on the first request.
       oauth: {
@@ -113,10 +126,6 @@ export default async function opendesign(pi: ExtensionAPI): Promise<void> {
     console.info(`[opendesign] loaded ${catalog.models.length} models from the router`);
   } else if (catalog.warning) {
     console.warn(`[opendesign] ${catalog.source} catalog (${catalog.warning})`);
-  }
-  const unknownVision = unknownVisionIds(catalog.models, visionIds);
-  if (unknownVision.length > 0) {
-    console.warn(`[opendesign] OPENDESIGN_VISION_MODELS names ids this catalog does not list: ${unknownVision.join(", ")}`);
   }
   register(catalog.models, catalog.source);
 

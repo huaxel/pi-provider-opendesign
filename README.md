@@ -67,8 +67,10 @@ answer from the prompt alone. So the default stays the API's claim and the overr
 OPENDESIGN_VISION_MODELS="glm-5.4,deepseek-v4-flash" pi
 ```
 
-That adds `image` to those models' input without touching any other, and an id the catalog does not list
-is reported at startup instead of being ignored. Verify a model yourself before adding it: attach an
+That adds `image` to those models' input without touching any other, and an id the catalog does not
+register is reported on every registration — at startup and after `/opendesign-refresh`, where a retired
+model would otherwise stop being widened without a word. A pinned run registers one model, so the
+override only widens that one. Verify a model yourself before adding it: attach an
 image whose answer you know and ask for it.
 
 What the override changes is Pi's request shaping, not the router's: for a model declared text-only Pi

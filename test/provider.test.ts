@@ -381,7 +381,9 @@ test("OPENDESIGN_VISION_MODELS widens the registered modalities, and warns on a 
     cache: process.env.OPENDESIGN_MODELS_CACHE,
     vision: process.env.OPENDESIGN_VISION_MODELS,
     key: process.env.OPENDESIGN_API_KEY,
+    agent: process.env.PI_CODING_AGENT_DIR,
   };
+  process.env.PI_CODING_AGENT_DIR = dir;
   delete process.env.OPENDESIGN_MODEL;
   process.env.OPENDESIGN_MODELS_CACHE = join(dir, "models.json");
   process.env.OPENDESIGN_VISION_MODELS = "glm-5.4,not-a-model";
@@ -399,7 +401,7 @@ test("OPENDESIGN_VISION_MODELS widens the registered modalities, and warns on a 
     const models = providers[0]?.config.models as Array<{ id: string; input: string[] }>;
     assert.deepEqual(models.find((model) => model.id === "glm-5.4")?.input, ["text", "image"]);
     assert.deepEqual(models.find((model) => model.id === "deepseek-v4-flash")?.input, ["text"]);
-    assert.match(warnings.join("\n"), /names ids this catalog does not list: not-a-model/);
+    assert.match(warnings.join("\n"), /names ids this catalog does not register: not-a-model/);
   } finally {
     globalThis.fetch = realFetch;
     console.warn = realWarn;
@@ -409,6 +411,119 @@ test("OPENDESIGN_VISION_MODELS widens the registered modalities, and warns on a 
       ["OPENDESIGN_MODELS_CACHE", previous.cache],
       ["OPENDESIGN_VISION_MODELS", previous.vision],
       ["OPENDESIGN_API_KEY", previous.key],
+      ["PI_CODING_AGENT_DIR", previous.agent],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("a pinned model resolved from the generated catalog still gets the override", async () => {
+  // A keyless start honours a pin from `models.ts` when the snapshot lacks it.
+  // The pin arrives as an object from ROUTER_MODELS, so widening only the
+  // discovered list would silently drop the capability for that one model.
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-pin-vision-"));
+  const previous = {
+    key: process.env.OPENDESIGN_API_KEY,
+    model: process.env.OPENDESIGN_MODEL,
+    cache: process.env.OPENDESIGN_MODELS_CACHE,
+    vision: process.env.OPENDESIGN_VISION_MODELS,
+    agent: process.env.PI_CODING_AGENT_DIR,
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
+  const cache = join(dir, "models.json");
+  process.env.PI_CODING_AGENT_DIR = dir;
+  delete process.env.OPENDESIGN_API_KEY;
+  process.env.OPENDESIGN_MODEL = "glm-5.4";
+  process.env.OPENDESIGN_MODELS_CACHE = cache;
+  process.env.OPENDESIGN_VISION_MODELS = "glm-5.4";
+  try {
+    writeCachedCatalog([ROUTER_MODELS.find((model) => model.id === "deepseek-v4.1-flash")!], cache);
+    const { pi, providers } = fakePi();
+    await opendesign(pi as never);
+    const models = providers[0]?.config.models as Array<{ id: string; input: string[] }>;
+    assert.deepEqual(models.map((model) => model.id), ["glm-5.4"]);
+    assert.deepEqual(models[0]?.input, ["text", "image"]);
+  } finally {
+    globalThis.fetch = realFetch;
+    rmSync(dir, { recursive: true, force: true });
+    for (const [name, value] of [
+      ["OPENDESIGN_API_KEY", previous.key],
+      ["OPENDESIGN_MODEL", previous.model],
+      ["OPENDESIGN_MODELS_CACHE", previous.cache],
+      ["OPENDESIGN_VISION_MODELS", previous.vision],
+      ["PI_CODING_AGENT_DIR", previous.agent],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("a refresh keeps the override and reports an id the fresh catalog dropped", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-refresh-vision-"));
+  const previous = {
+    key: process.env.OPENDESIGN_API_KEY,
+    model: process.env.OPENDESIGN_MODEL,
+    cache: process.env.OPENDESIGN_MODELS_CACHE,
+    vision: process.env.OPENDESIGN_VISION_MODELS,
+    agent: process.env.PI_CODING_AGENT_DIR,
+  };
+  const realFetch = globalThis.fetch;
+  const warnings: string[] = [];
+  const realWarn = console.warn;
+  console.warn = (message: string) => warnings.push(String(message));
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  delete process.env.OPENDESIGN_MODEL;
+  // A key is required for the refresh to attempt discovery at all; without one
+  // it would fall back to the generated catalog and never exercise the path.
+  process.env.OPENDESIGN_API_KEY = "sk-refresh-vision";
+  process.env.OPENDESIGN_MODELS_CACHE = join(dir, "models.json");
+  process.env.OPENDESIGN_VISION_MODELS = "glm-5.4";
+  try {
+    const { pi, providers, handlers } = fakePi();
+    await opendesign(pi as never);
+    const before = providers[0]?.config.models as Array<{ id: string; input: string[] }>;
+    assert.deepEqual(before.find((model) => model.id === "glm-5.4")?.input, ["text", "image"]);
+
+    // The router now offers only deepseek: the named id is gone, so the widening
+    // is a no-op and the refresh must say so instead of failing silently.
+    globalThis.fetch = (async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        data: [
+          {
+            id: "deepseek-v4.1-flash",
+            context_length: 1_048_000,
+            max_completion_tokens: 128_000,
+            architecture: { input_modalities: ["text"], output_modalities: ["text"] },
+          },
+        ],
+      }),
+    })) as unknown as typeof fetch;
+
+    await runCommand(handlers, "opendesign-refresh");
+    const after = providers[1]?.config.models as Array<{ id: string; input: string[] }>;
+    assert.deepEqual(after.map((model) => model.id), ["deepseek-v4.1-flash"]);
+    assert.match(warnings.join("\n"), /does not register: glm-5.4/);
+  } finally {
+    globalThis.fetch = realFetch;
+    console.warn = realWarn;
+    rmSync(dir, { recursive: true, force: true });
+    for (const [name, value] of [
+      ["OPENDESIGN_API_KEY", previous.key],
+      ["OPENDESIGN_MODEL", previous.model],
+      ["OPENDESIGN_MODELS_CACHE", previous.cache],
+      ["OPENDESIGN_VISION_MODELS", previous.vision],
+      ["PI_CODING_AGENT_DIR", previous.agent],
     ] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

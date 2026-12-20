@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const scratch = mkdtempSync(join(tmpdir(), "opendesign-tarball-"));
+/** A stalled child must fail the gate, not occupy a runner until the job limit. */
+const CHILD_TIMEOUT_MS = 180_000;
 const fail = (message) => {
   console.error(`FAIL: ${message}`);
   rmSync(scratch, { recursive: true, force: true });
@@ -100,6 +102,7 @@ try {
   );
   const output = execFileSync(piBin, ["--agent-dir", agentDir, "--no-session", "--list-models"], {
     encoding: "utf8",
+    timeout: CHILD_TIMEOUT_MS,
     // Port 9 refuses instantly: the packed copy must load from its own catalog.
     env: {
       ...process.env,
@@ -130,14 +133,16 @@ try {
   try {
     execFileSync(piBin, ["--agent-dir", npmAgent, "install", spec], {
       encoding: "utf8",
-      stdio: "pipe",
+      timeout: CHILD_TIMEOUT_MS,
       env: { ...process.env, PI_CODING_AGENT_DIR: npmAgent },
     });
   } catch (error) {
-    fail(`pi install ${spec} failed: ${(error.stderr || error.message || "").toString().slice(0, 400)}`);
+    // npm reports the useful line last; keep the tail.
+    fail(`pi install ${spec} failed: ${(error.stderr || error.message || "").toString().slice(-400)}`);
   }
   const installedOutput = execFileSync(piBin, ["--agent-dir", npmAgent, "--no-session", "--list-models"], {
     encoding: "utf8",
+    timeout: CHILD_TIMEOUT_MS,
     env: {
       ...process.env,
       PI_CODING_AGENT_DIR: npmAgent,
@@ -150,8 +155,13 @@ try {
     .split("\n")
     .filter((line) => line.startsWith("opendesign "))
     .map((line) => line.trim().split(/\s+/)[1]);
-  if (fromNpm.length !== catalogIds.length) {
-    fail(`the npm-installed package registered ${fromNpm.length} models, expected ${catalogIds.length}`);
+  // Compare ids, not just the count: a different artifact with the same number
+  // of models would otherwise pass the step that exists to prove this one.
+  const notInstalled = catalogIds.filter((id) => !fromNpm.includes(id));
+  if (fromNpm.length !== catalogIds.length || notInstalled.length > 0) {
+    fail(
+      `the npm-installed package registered ${fromNpm.length} models (${notInstalled.join(", ") || "no ids missing"}), expected the tarball's ${catalogIds.length}`,
+    );
   }
 
   const size = statSync(join(scratch, packed)).size;
