@@ -1,0 +1,207 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, test } from "node:test";
+
+import {
+  catalogCachePath,
+  familyKey,
+  priceForModel,
+  resolveCatalogTimeoutMs,
+  fetchLiveCatalog,
+  loadCatalog,
+  mergeCatalog,
+  readCachedCatalog,
+  selectModels,
+  toModelConfig,
+  writeCachedCatalog,
+  type LiveModelInfo,
+} from "../catalog.ts";
+import { ROUTER_MODELS, type RouterChatModel } from "../models.ts";
+
+const deepseek = ROUTER_MODELS.find((model) => model.id === "deepseek-v4.1-flash");
+assert.ok(deepseek, "deepseek-v4.1-flash missing from the generated catalog");
+
+const tmpDirs: string[] = [];
+function tempCachePath(): string {
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-catalog-"));
+  tmpDirs.push(dir);
+  return join(dir, "models.json");
+}
+
+afterEach(() => {
+  while (tmpDirs.length > 0) rmSync(tmpDirs.pop() as string, { recursive: true, force: true });
+});
+
+const LIVE: LiveModelInfo = {
+  id: "deepseek-v4.1-flash",
+  context_length: 1_048_000,
+  max_completion_tokens: 128_000,
+  supports_reasoning: true,
+  architecture: { input_modalities: ["text", "image"] },
+};
+
+test("live limits replace the marketing figures, prices stay from the catalog", () => {
+  const model = toModelConfig(LIVE);
+  assert.equal(model.contextWindow, 1_048_000);
+  assert.equal(model.maxTokens, 128_000);
+  assert.deepEqual(model.cost, deepseek.cost);
+  assert.equal(model.name, deepseek.name);
+  assert.deepEqual(model.input, ["text", "image"]);
+});
+
+test("a completion cap above the context window is clamped", () => {
+  const model = toModelConfig({ id: "x", context_length: 1_000, max_completion_tokens: 5_000 }, []);
+  assert.equal(model.contextWindow, 1_000);
+  assert.equal(model.maxTokens, 1_000);
+  assert.deepEqual(model.cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  assert.deepEqual(model.input, ["text"]);
+});
+
+test("merge keeps callable models, drops disabled and useless ones", () => {
+  const models = mergeCatalog(
+    [
+      LIVE,
+      { id: "disabled-model", enabled: false, context_length: 1_000, max_completion_tokens: 10 },
+      { id: "no-context", max_completion_tokens: 10 },
+      { id: "unknown-but-fine", context_length: 2_000, max_completion_tokens: 500 },
+      { ...LIVE, id: "deepseek-v4.1-flash" },
+    ],
+    ROUTER_MODELS,
+  );
+  assert.deepEqual(
+    models.map((model) => model.id),
+    ["deepseek-v4.1-flash", "unknown-but-fine"],
+  );
+  const unknown = models.find((model) => model.id === "unknown-but-fine");
+  assert.deepEqual(unknown?.cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+});
+
+test("pinning resolves from live first, then the fallback catalog", () => {
+  const live = mergeCatalog([LIVE]);
+  assert.deepEqual(
+    selectModels(live, "deepseek-v4.1-flash").map((model) => model.id),
+    ["deepseek-v4.1-flash"],
+  );
+  assert.equal(selectModels(live, undefined).length, live.length);
+  // The API omits most marketing models; an explicit pin still resolves.
+  const pinned = selectModels(live, "gpt-6.3-astra");
+  assert.equal(pinned[0]?.id, "gpt-6.3-astra");
+  assert.equal(pinned[0]?.cost.input, 8);
+  assert.throws(() => selectModels(live, "not-a-router-model"), /not a router model/);
+});
+
+test("catalog snapshots round-trip and reject junk", () => {
+  const path = tempCachePath();
+  const env = process.env.OPENDESIGN_MODELS_CACHE;
+  process.env.OPENDESIGN_MODELS_CACHE = path;
+  try {
+    assert.equal(catalogCachePath(), path);
+  } finally {
+    if (env === undefined) delete process.env.OPENDESIGN_MODELS_CACHE;
+    else process.env.OPENDESIGN_MODELS_CACHE = env;
+  }
+  assert.equal(readCachedCatalog(path), undefined);
+  writeCachedCatalog([deepseek], path);
+  assert.deepEqual(readCachedCatalog(path)?.map((model) => model.id), ["deepseek-v4.1-flash"]);
+
+  writeFileSync(path, JSON.stringify([{ id: "bad", contextWindow: 0, maxTokens: 0 }, "nope"]));
+  assert.equal(readCachedCatalog(path), undefined);
+  writeFileSync(path, "{not json");
+  assert.equal(readCachedCatalog(path), undefined);
+});
+
+test("loadCatalog falls back through cache and catalog", async () => {
+  const cache = tempCachePath();
+  const env = process.env.OPENDESIGN_MODELS_CACHE;
+  process.env.OPENDESIGN_MODELS_CACHE = cache;
+  const realFetch = globalThis.fetch;
+  try {
+    // No key: the generated catalog, no network call.
+    globalThis.fetch = (() => {
+      throw new Error("fetch must not run without a key");
+    }) as typeof fetch;
+    const noKey = await loadCatalog({});
+    assert.equal(noKey.source, "fallback");
+    assert.equal(noKey.models.length, ROUTER_MODELS.length);
+
+    // Live discovery writes a snapshot.
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ data: [LIVE] }), { status: 200 })) as typeof fetch;
+    const live = await loadCatalog({ apiKey: "sk-test" });
+    assert.equal(live.source, "live");
+    assert.deepEqual(live.models.map((model) => model.id), ["deepseek-v4.1-flash"]);
+    assert.ok(readCachedCatalog(cache), "a successful discovery should be cached");
+
+    // Network failure reuses the snapshot.
+    globalThis.fetch = (async () => {
+      throw new Error("offline");
+    }) as typeof fetch;
+    const cached = await loadCatalog({ apiKey: "sk-test" });
+    assert.equal(cached.source, "cache");
+    assert.match(cached.warning ?? "", /offline/);
+
+    // No snapshot and no network: the generated catalog, with the reason.
+    rmSync(cache);
+    const fallback = await loadCatalog({ apiKey: "sk-test" });
+    assert.equal(fallback.source, "fallback");
+    assert.equal(fallback.models.length, ROUTER_MODELS.length);
+    assert.match(fallback.warning ?? "", /offline/);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (env === undefined) delete process.env.OPENDESIGN_MODELS_CACHE;
+    else process.env.OPENDESIGN_MODELS_CACHE = env;
+  }
+});
+
+test("fetchLiveCatalog reports HTTP failures", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response("{}", { status: 401 })) as typeof fetch;
+    await assert.rejects(() => fetchLiveCatalog({ apiKey: "bad" }), /HTTP 401/);
+
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ data: [LIVE, { nada: true }] }), { status: 200 })) as typeof fetch;
+    const models = await fetchLiveCatalog({ apiKey: "ok" });
+    assert.deepEqual(models.map((model) => model.id), ["deepseek-v4.1-flash"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("unknown models borrow a price only from an unambiguous sibling", () => {
+  assert.equal(familyKey("muse-ember-1.1"), "muse-ember");
+  assert.equal(familyKey("deepseek-v4.1-flash-1214"), "deepseek-v4.1-flash");
+  assert.equal(familyKey("claude-fable-5"), "claude-fable");
+  // One sibling in the family: reuse its price.
+  const ember = priceForModel("muse-ember-1.1");
+  const known = ROUTER_MODELS.find((model) => model.id === "muse-ember-1.0");
+  assert.ok(known, "muse-ember-1.0 missing from the generated catalog");
+  assert.deepEqual(ember?.cost, known.cost);
+  // Several siblings: a guess would be wrong, so no price.
+  assert.equal(priceForModel("claude-fable-5.9"), undefined);
+  const borrowed = toModelConfig({ id: "muse-ember-1.1", context_length: 1_000, max_completion_tokens: 100 });
+  assert.equal(borrowed.label, undefined, "a family price is a real price, not a guess label");
+
+  const unknown = toModelConfig({ id: "mystery-model-9.9", context_length: 1_000, max_completion_tokens: 100 });
+  assert.equal(unknown.label, "price unknown");
+  assert.equal(unknown.name, "mystery-model-9.9");
+});
+
+test("the discovery timeout is clamped to a sane range", () => {
+  const previous = process.env.OPENDESIGN_CATALOG_TIMEOUT_MS;
+  try {
+    delete process.env.OPENDESIGN_CATALOG_TIMEOUT_MS;
+    assert.equal(resolveCatalogTimeoutMs(), 5_000);
+    process.env.OPENDESIGN_CATALOG_TIMEOUT_MS = "50";
+    assert.equal(resolveCatalogTimeoutMs(), 500);
+    process.env.OPENDESIGN_CATALOG_TIMEOUT_MS = "999999";
+    assert.equal(resolveCatalogTimeoutMs(), 30_000);
+    process.env.OPENDESIGN_CATALOG_TIMEOUT_MS = "nonsense";
+    assert.equal(resolveCatalogTimeoutMs(), 5_000);
+  } finally {
+    if (previous === undefined) delete process.env.OPENDESIGN_CATALOG_TIMEOUT_MS;
+    else process.env.OPENDESIGN_CATALOG_TIMEOUT_MS = previous;
+  }
+});

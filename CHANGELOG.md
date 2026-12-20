@@ -1,0 +1,24 @@
+# Changelog
+
+## 0.1.0
+
+First cut, unpublished.
+
+- Registers the OpenDesign Router (`https://amr-link.open-design.ai/v1`) as an OpenAI-compatible
+  provider with an API-key `/login`.
+- Discovers the catalog from `GET /v1/models` at load, so limits match what the API enforces. The
+  marketing pages overstate them: `deepseek-v4.1-flash` is advertised with 1.05M context and a 393K
+  completion cap, while the API reports 1,048,000 and 128,000.
+- Falls back to a last-good snapshot in the agent directory, then to the generated `models.ts` catalog,
+  so an offline or unauthenticated start still lists models.
+- Per-1M prices come from the generated catalog, matched by id, then by an unambiguous version-family
+  sibling; otherwise the model reports zero cost with a `price unknown` label.
+- Validating login: the `OpenDesign (API key)` entry checks the pasted key against `/v1/models` before
+  storing it.
+- `/opendesign-refresh` re-runs discovery mid-session.
+- Drops non-chat entries such as the `magi-2` video generator, and clamps a completion cap that exceeds
+  the context window.
+- Environment: `OPENDESIGN_API_KEY`, `OPENDESIGN_MODEL`, `OPENDESIGN_BASE_URL`,
+  `OPENDESIGN_MODELS_CACHE`, `OPENDESIGN_CATALOG_TIMEOUT_MS`, `OPENDESIGN_DISABLE`.
+- `scripts/refresh-models.mjs` regenerates `models.ts` from the public model pages and refuses to write
+  a catalog that lost most models or contains duplicate ids; `--check` fails on drift.

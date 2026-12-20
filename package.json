@@ -1,0 +1,60 @@
+{
+  "name": "@juanbenjumea/pi-provider-opendesign",
+  "version": "0.1.0",
+  "description": "OpenDesign Router provider for Pi - live model discovery, /login API-key flow, and the router's own limits with published prices",
+  "type": "module",
+  "main": "index.ts",
+  "license": "MIT",
+  "author": "Juan Benjumea",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi-provider",
+    "opendesign",
+    "router",
+    "openai-compatible",
+    "llm"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/huaxel/pi-provider-opendesign.git"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "files": [
+    "index.ts",
+    "catalog.ts",
+    "auth.ts",
+    "models.ts",
+    "scripts/",
+    "CHANGELOG.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "refresh-models": "node scripts/refresh-models.mjs",
+    "check-models": "node scripts/refresh-models.mjs --check",
+    "check": "npm run typecheck && npm test"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.10.0",
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "bugs": {
+    "url": "https://github.com/huaxel/pi-provider-opendesign/issues"
+  },
+  "homepage": "https://github.com/huaxel/pi-provider-opendesign#readme"
+}

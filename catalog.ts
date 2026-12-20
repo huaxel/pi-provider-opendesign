@@ -1,0 +1,252 @@
+/**
+ * Live catalog discovery for the OpenDesign Router provider.
+ *
+ * The router serves GET /v1/models with the machine-readable truth: which model
+ * ids this key may call, their real context window and completion cap, which
+ * modalities they accept, and whether they reason. Its marketing pages advertise
+ * larger figures (a 393K completion cap where the API enforces 128K), so the
+ * generated models.ts list is only a fallback for names and prices.
+ *
+ * Prices have no numeric field in /v1/models, so they always come from the
+ * generated catalog, keyed by model id.
+ */
+import { getAgentDir, readStoredCredential } from "@earendil-works/pi-coding-agent";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  OPENDESIGN_API_KEY_ENV,
+  OPENDESIGN_BASE_URL,
+  OPENDESIGN_PROVIDER,
+  ROUTER_MODELS,
+  type RouterChatModel,
+} from "./models.ts";
+
+export const CATALOG_TIMEOUT_MS = 5_000;
+export const CATALOG_CACHE_FILE = "opendesign-models.json";
+
+const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+/** One entry of GET /v1/models. Only the fields we use are typed. */
+export interface LiveModelInfo {
+  id: string;
+  context_length?: number;
+  max_completion_tokens?: number;
+  supports_reasoning?: boolean;
+  enabled?: boolean;
+  architecture?: { input_modalities?: string[]; output_modalities?: string[] };
+  metadata?: { output_budget?: number; context_limit?: number };
+}
+
+/** Environment variable overrides, read once at load. */
+export function resolveBaseUrl(): string {
+  return process.env.OPENDESIGN_BASE_URL?.trim() || OPENDESIGN_BASE_URL;
+}
+
+/** Discovery timeout, clamped so a bad value cannot hang or instantly abort a start. */
+export function resolveCatalogTimeoutMs(): number {
+  const raw = Number(process.env.OPENDESIGN_CATALOG_TIMEOUT_MS);
+  if (!Number.isFinite(raw) || raw <= 0) return CATALOG_TIMEOUT_MS;
+  return Math.min(Math.max(Math.trunc(raw), 500), 30_000);
+}
+
+/**
+ * Credential for startup discovery: the stored /login key first, then the env
+ * var, matching Pi's own precedence at request time.
+ */
+export function resolveApiKey(): string | undefined {
+  try {
+    const stored = readStoredCredential(OPENDESIGN_PROVIDER);
+    const key = stored && "key" in stored ? stored.key : stored && "access" in stored ? stored.access : undefined;
+    if (typeof key === "string" && key.trim()) return key.trim();
+  } catch {
+    // A malformed or locked auth.json must not break extension loading.
+  }
+  const env = process.env[OPENDESIGN_API_KEY_ENV]?.trim();
+  return env ? env : undefined;
+}
+
+function modalitiesOf(info: LiveModelInfo): ("text" | "image")[] {
+  const declared = info.architecture?.input_modalities ?? [];
+  if (declared.length === 0) return ["text"];
+  return declared.includes("image") ? ["text", "image"] : ["text"];
+}
+
+/**
+ * Family key: the id without trailing version segments, so a model the catalog
+ * has not seen yet (muse-ember-1.1) can borrow the price of its sibling
+ * (muse-ember-1.0) without guessing across unrelated models.
+ */
+export function familyKey(id: string): string {
+  const parts = id.toLowerCase().split("-");
+  while (parts.length > 1 && /^v?\d+([._]\d+)*$/.test(parts[parts.length - 1] as string)) parts.pop();
+  return parts.join("-");
+}
+
+/** Price for an unknown id: an exact match, else a single sibling in its family. */
+export function priceForModel(
+  id: string,
+  catalog: readonly RouterChatModel[] = ROUTER_MODELS,
+): RouterChatModel | undefined {
+  const exact = catalog.find((model) => model.id === id);
+  if (exact) return exact;
+  const family = familyKey(id);
+  const siblings = catalog.filter((model) => familyKey(model.id) === family);
+  return siblings.length === 1 ? siblings[0] : undefined;
+}
+
+/** Build a provider model from a live entry, borrowing names and prices. */
+export function toModelConfig(
+  info: LiveModelInfo,
+  catalog: readonly RouterChatModel[] = ROUTER_MODELS,
+): RouterChatModel {
+  const exact = catalog.find((model) => model.id === info.id);
+  const priced = exact ?? priceForModel(info.id, catalog);
+  const contextWindow = info.context_length ?? info.metadata?.context_limit ?? exact?.contextWindow ?? 0;
+  const requested = info.max_completion_tokens ?? info.metadata?.output_budget ?? exact?.maxTokens ?? 0;
+  return {
+    id: info.id,
+    name: exact?.name ?? info.id,
+    reasoning: info.supports_reasoning ?? exact?.reasoning ?? false,
+    input: modalitiesOf(info),
+    cost: priced?.cost ?? ZERO_COST,
+    ...(priced ? {} : { label: "price unknown" }),
+    contextWindow,
+    maxTokens: Math.min(requested, contextWindow),
+  };
+}
+
+/**
+ * Replace the fallback catalog with what the key can actually call. Models the
+ * API omits are dropped: selecting one would fail at request time anyway.
+ */
+export function mergeCatalog(
+  live: readonly LiveModelInfo[],
+  fallback: readonly RouterChatModel[] = ROUTER_MODELS,
+): RouterChatModel[] {
+  const models: RouterChatModel[] = [];
+  const seen = new Set<string>();
+  for (const info of live) {
+    if (!info.id || info.enabled === false || seen.has(info.id)) continue;
+    // Video and image generators cannot serve a chat turn.
+    const outputs = info.architecture?.output_modalities;
+    if (outputs && outputs.length > 0 && !outputs.includes("text")) continue;
+    const model = toModelConfig(info, fallback);
+    if (model.contextWindow <= 0 || model.maxTokens <= 0) continue;
+    seen.add(info.id);
+    models.push(model);
+  }
+  return models.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+/** GET /v1/models. Throws on HTTP or transport failure. */
+export async function fetchLiveCatalog(options: {
+  apiKey: string;
+  baseUrl?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<LiveModelInfo[]> {
+  const timeoutMs = options.timeoutMs ?? resolveCatalogTimeoutMs();
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
+    : AbortSignal.timeout(timeoutMs);
+  const response = await fetch(`${(options.baseUrl ?? resolveBaseUrl()).replace(/\/$/, "")}/models`, {
+    headers: {
+      authorization: `Bearer ${options.apiKey}`,
+      "user-agent": "pi-provider-opendesign",
+    },
+    signal,
+  });
+  if (!response.ok) throw new Error(`GET /v1/models -> HTTP ${response.status}`);
+  const payload = (await response.json()) as { data?: unknown };
+  const data = Array.isArray(payload.data) ? payload.data : [];
+  return data.filter(
+    (entry): entry is LiveModelInfo =>
+      typeof entry === "object" && entry !== null && typeof (entry as LiveModelInfo).id === "string",
+  );
+}
+
+/** Path of the last-good catalog snapshot, overridable for tests and CI. */
+export function catalogCachePath(): string {
+  return process.env.OPENDESIGN_MODELS_CACHE?.trim() || join(getAgentDir(), CATALOG_CACHE_FILE);
+}
+
+/** Read the snapshot written by a previous successful discovery. */
+export function readCachedCatalog(path = catalogCachePath()): RouterChatModel[] | undefined {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!Array.isArray(parsed)) return undefined;
+    const models = parsed.filter(
+      (model): model is RouterChatModel =>
+        typeof model === "object" &&
+        model !== null &&
+        typeof (model as RouterChatModel).id === "string" &&
+        typeof (model as RouterChatModel).contextWindow === "number" &&
+        typeof (model as RouterChatModel).maxTokens === "number" &&
+        (model as RouterChatModel).contextWindow > 0 &&
+        (model as RouterChatModel).maxTokens > 0,
+    );
+    return models.length > 0 ? models : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writeCachedCatalog(models: readonly RouterChatModel[], path = catalogCachePath()): void {
+  try {
+    writeFileSync(path, `${JSON.stringify(models, null, 1)}\n`);
+  } catch (error) {
+    console.warn(`[opendesign] could not cache the catalog at ${path}: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * Resolve the model list: live catalog, then last-good snapshot, then the
+ * generated fallback. Returns the models and how they were obtained.
+ */
+export async function loadCatalog(options: {
+  apiKey?: string;
+  baseUrl?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}): Promise<{ models: RouterChatModel[]; source: "live" | "cache" | "fallback"; warning?: string }> {
+  if (!options.apiKey) {
+    return { models: [...ROUTER_MODELS], source: "fallback" };
+  }
+  try {
+    const live = await fetchLiveCatalog(options as { apiKey: string } & typeof options);
+    const models = mergeCatalog(live);
+    if (models.length === 0) {
+      return { models: [...ROUTER_MODELS], source: "fallback", warning: "router returned no models" };
+    }
+    writeCachedCatalog(models);
+    return { models, source: "live" };
+  } catch (error) {
+    const reason = (error as Error).message;
+    const cached = readCachedCatalog();
+    if (cached) return { models: cached, source: "cache", warning: reason };
+    return { models: [...ROUTER_MODELS], source: "fallback", warning: reason };
+  }
+}
+
+/**
+ * Pin one model when OPENDESIGN_MODEL is set. A pinned id that the live catalog
+ * omits still resolves from the generated fallback, because an explicit choice
+ * outranks catalog filtering; only an unknown id is an error.
+ */
+export function selectModels(
+  models: readonly RouterChatModel[],
+  requested: string | undefined,
+  fallback: readonly RouterChatModel[] = ROUTER_MODELS,
+): RouterChatModel[] {
+  const wanted = requested?.trim();
+  if (!wanted) return [...models];
+  const match = models.find((model) => model.id === wanted) ?? fallback.find((model) => model.id === wanted);
+  if (!match) {
+    throw new Error(
+      `OPENDESIGN_MODEL="${wanted}" is not a router model. Run \`npm run refresh-models\` or pick one of: ` +
+        [...new Set([...models, ...fallback].map((model) => model.id))].sort().join(", "),
+    );
+  }
+  return [match];
+}
