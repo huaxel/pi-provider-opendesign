@@ -310,3 +310,30 @@ test("a stale snapshot is still used, and its age reaches the warning", async ()
     else process.env.OPENDESIGN_MODELS_CACHE = previous;
   }
 });
+
+test("a hanging router is bounded by the discovery timeout", async () => {
+  const server = createServer(() => {
+    // Accept the request and never answer.
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-timeout-"));
+  const previous = process.env.OPENDESIGN_MODELS_CACHE;
+  process.env.OPENDESIGN_MODELS_CACHE = join(dir, "models.json");
+  try {
+    const startedAt = Date.now();
+    await assert.rejects(() => fetchLiveCatalog({ apiKey: "sk", baseUrl, timeoutMs: 300 }));
+    assert.ok(Date.now() - startedAt < 2_000, "discovery should stop near the timeout");
+
+    const startedCatalog = Date.now();
+    const catalog = await loadCatalog({ apiKey: "sk", baseUrl, timeoutMs: 300 });
+    assert.ok(Date.now() - startedCatalog < 2_000, "startup should not wait on a hanging router");
+    assert.equal(catalog.source, "fallback");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+    if (previous === undefined) delete process.env.OPENDESIGN_MODELS_CACHE;
+    else process.env.OPENDESIGN_MODELS_CACHE = previous;
+  }
+});
