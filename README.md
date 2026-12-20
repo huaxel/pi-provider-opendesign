@@ -1,5 +1,7 @@
 # pi-provider-opendesign
 
+[![CI](https://github.com/huaxel/pi-provider-opendesign/actions/workflows/ci.yml/badge.svg)](https://github.com/huaxel/pi-provider-opendesign/actions/workflows/ci.yml)
+
 OpenDesign Router provider for Pi. Registers https://amr-link.open-design.ai/v1 as an
 OpenAI-compatible provider, discovers the models your key can call, and exposes an API-key `/login`
 flow.
