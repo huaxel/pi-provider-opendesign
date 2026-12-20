@@ -26,6 +26,11 @@ First cut, unpublished.
   supported Node in CI. Measuring it found three untested paths — a router answering with no usable
   models, the disable switch, and a login that can only reach non-chat models — and one unreachable
   `try/catch` that Pi's own credential reader had already made redundant.
+- `OPENDESIGN_VISION_MODELS` widens a model's input modalities to what you have verified. Measured on
+  the live router: four of the six models `/v1/models` labels text-only read a two-colour image
+  correctly, while the other two answer "cannot-see" with and without one. Neither the API nor the
+  model pages can be trusted on vision, and advertising images for a blind model is not free, so the
+  override is per id and opt-in.
 - `test/workflow.test.ts` asserts the publish workflow's invariants (tags only, pinned actions, no
   dependency install in the token job, tag matches the manifest, republish guard, post-publish poll) so a
   one-line regression cannot reintroduce a hole.

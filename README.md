@@ -51,6 +51,26 @@ snapshot and an unchanged in-memory catalog. If the fresh catalog cannot be regi
 pinned model the router no longer offers), it reports the failure and keeps the working
 catalog instead of leaving the session without a provider.
 
+### Vision metadata is not trustworthy
+
+`/v1/models` reports `input_modalities`, and the model pages report modalities too, but neither is a
+reliable statement about vision. Measured on 2026-12-20 with a two-colour 4x1 PNG and a "say cannot-see"
+escape: four of the six models the API labels text-only read the image correctly (`glm-5.4`,
+`deepseek-v4-flash`, `deepseek-v4.1-flash-eco`, `deepseek-v4.1-flash-eco-1214`), while `deepseek-v4-pro`
+and `minimax-m4` answered "cannot-see" — and the same two answered "cannot-see" with no image attached,
+so they were not bluffing.
+
+Believing the API hides a working capability; disbelieving it would let a blind model accept an image and
+answer from the prompt alone. So the default stays the API's claim and the override is explicit:
+
+```sh
+OPENDESIGN_VISION_MODELS="glm-5.4,deepseek-v4-flash" pi
+```
+
+That adds `image` to those models' input without touching any other, and an id the catalog does not list
+is reported at startup instead of being ignored. Verify a model yourself before adding it: attach an
+image whose answer you know and ask for it.
+
 ### Generated catalog
 
 ```sh
@@ -117,6 +137,7 @@ OPENDESIGN_API_KEY=sk-... pi --model opendesign/deepseek-v4.1-flash
 | `OPENDESIGN_BASE_URL` | Point at another router or a proxy |
 | `OPENDESIGN_MODELS_CACHE` | Override the snapshot path |
 | `OPENDESIGN_CATALOG_TIMEOUT_MS` | Discovery timeout, clamped to 500-30000 ms (default 5000) |
+| `OPENDESIGN_VISION_MODELS` | Ids to treat as image-capable, comma or space separated |
 | `OPENDESIGN_DISABLE` | `1` skips registration entirely |
 
 `OPENDESIGN_MODEL` pins one model. With a key and a live or cached catalog, an id the router does not

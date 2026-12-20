@@ -17,6 +17,12 @@ export const OPENDESIGN_BASE_URL = "https://amr-link.open-design.ai/v1";
 export const OPENDESIGN_API_KEY_ENV = "OPENDESIGN_API_KEY";
 export const OPENDESIGN_MODEL_ENV = "OPENDESIGN_MODEL";
 
+/**
+ * Ids the user has verified as image-capable. The router's own
+ * input_modalities field is not reliable, so this stays a human decision.
+ */
+export const OPENDESIGN_VISION_MODELS_ENV = "OPENDESIGN_VISION_MODELS";
+
 /** Chat models published by the router, with its own limits and router prices. */
 export const ROUTER_MODELS: RouterChatModel[] = [
   {

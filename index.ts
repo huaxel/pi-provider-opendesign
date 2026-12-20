@@ -17,6 +17,7 @@
  *   OPENDESIGN_MODELS_CACHE  override the catalog snapshot path
  *   OPENDESIGN_CATALOG_TIMEOUT_MS  discovery timeout, 500-30000 (default 5000)
  *   OPENDESIGN_DISABLE     set to 1 to skip registration entirely
+ *   OPENDESIGN_VISION_MODELS  ids to treat as image-capable (see applyVisionOverride)
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -26,11 +27,15 @@ import {
   resolveApiKey,
   resolveBaseUrl,
   resolveCatalogTimeoutMs,
+  applyVisionOverride,
+  parseVisionOverrides,
   selectModels,
+  unknownVisionIds,
 } from "./catalog.ts";
 import {
   OPENDESIGN_API_KEY_ENV,
   OPENDESIGN_MODEL_ENV,
+  OPENDESIGN_VISION_MODELS_ENV,
   OPENDESIGN_PROVIDER,
   ROUTER_MODELS,
   type RouterChatModel,
@@ -49,7 +54,10 @@ export {
   resolveApiKey,
   resolveBaseUrl,
   resolveCatalogTimeoutMs,
+  applyVisionOverride,
+  parseVisionOverrides,
   selectModels,
+  unknownVisionIds,
   toModelConfig,
   writeCachedCatalog,
   type LiveModelInfo,
@@ -59,6 +67,7 @@ export {
   OPENDESIGN_API_KEY_ENV,
   OPENDESIGN_BASE_URL,
   OPENDESIGN_MODEL_ENV,
+  OPENDESIGN_VISION_MODELS_ENV,
   OPENDESIGN_PROVIDER,
   ROUTER_MODELS,
   ROUTER_MODEL_IDS,
@@ -72,6 +81,7 @@ export default async function opendesign(pi: ExtensionAPI): Promise<void> {
   }
   const baseUrl = resolveBaseUrl();
   const requested = process.env[OPENDESIGN_MODEL_ENV];
+  const visionIds = parseVisionOverrides(process.env[OPENDESIGN_VISION_MODELS_ENV]);
 
   const register = (models: readonly RouterChatModel[], source: "live" | "cache" | "fallback"): void => {
     pi.registerProvider(OPENDESIGN_PROVIDER, {
@@ -83,7 +93,9 @@ export default async function opendesign(pi: ExtensionAPI): Promise<void> {
       // Entitlement is knowable only when a key discovered the list. A keyless
       // start can neither prove nor disprove a pin, so refusing one there would
       // break a session that has no way to check it.
-      models: selectModels(models, requested, { allowUnlisted: source === "fallback" || !resolveApiKey() }),
+      models: selectModels(applyVisionOverride(models, visionIds), requested, {
+        allowUnlisted: source === "fallback" || !resolveApiKey(),
+      }),
       // Router keys do not expire; validating login keeps a bad key from
       // surfacing as a 401 on the first request.
       oauth: {
@@ -101,6 +113,10 @@ export default async function opendesign(pi: ExtensionAPI): Promise<void> {
     console.info(`[opendesign] loaded ${catalog.models.length} models from the router`);
   } else if (catalog.warning) {
     console.warn(`[opendesign] ${catalog.source} catalog (${catalog.warning})`);
+  }
+  const unknownVision = unknownVisionIds(catalog.models, visionIds);
+  if (unknownVision.length > 0) {
+    console.warn(`[opendesign] OPENDESIGN_VISION_MODELS names ids this catalog does not list: ${unknownVision.join(", ")}`);
   }
   register(catalog.models, catalog.source);
 

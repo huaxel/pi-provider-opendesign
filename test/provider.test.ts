@@ -373,3 +373,45 @@ test("OPENDESIGN_DISABLE=1 registers nothing at all", async () => {
     else process.env.OPENDESIGN_DISABLE = previous;
   }
 });
+
+test("OPENDESIGN_VISION_MODELS widens the registered modalities, and warns on a typo", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-vision-"));
+  const previous = {
+    model: process.env.OPENDESIGN_MODEL,
+    cache: process.env.OPENDESIGN_MODELS_CACHE,
+    vision: process.env.OPENDESIGN_VISION_MODELS,
+    key: process.env.OPENDESIGN_API_KEY,
+  };
+  delete process.env.OPENDESIGN_MODEL;
+  process.env.OPENDESIGN_MODELS_CACHE = join(dir, "models.json");
+  process.env.OPENDESIGN_VISION_MODELS = "glm-5.4,not-a-model";
+  delete process.env.OPENDESIGN_API_KEY;
+  const realFetch = globalThis.fetch;
+  const warnings: string[] = [];
+  const realWarn = console.warn;
+  console.warn = (message: string) => warnings.push(String(message));
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
+  try {
+    const { pi, providers } = fakePi();
+    await opendesign(pi as never);
+    const models = providers[0]?.config.models as Array<{ id: string; input: string[] }>;
+    assert.deepEqual(models.find((model) => model.id === "glm-5.4")?.input, ["text", "image"]);
+    assert.deepEqual(models.find((model) => model.id === "deepseek-v4-flash")?.input, ["text"]);
+    assert.match(warnings.join("\n"), /names ids this catalog does not list: not-a-model/);
+  } finally {
+    globalThis.fetch = realFetch;
+    console.warn = realWarn;
+    rmSync(dir, { recursive: true, force: true });
+    for (const [name, value] of [
+      ["OPENDESIGN_MODEL", previous.model],
+      ["OPENDESIGN_MODELS_CACHE", previous.cache],
+      ["OPENDESIGN_VISION_MODELS", previous.vision],
+      ["OPENDESIGN_API_KEY", previous.key],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});

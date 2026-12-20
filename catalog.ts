@@ -72,6 +72,41 @@ function modalitiesOf(info: LiveModelInfo): ("text" | "image")[] {
 }
 
 /**
+ * Widen a model's input modalities to what the user has verified.
+ *
+ * `/v1/models` reports `input_modalities`, but it is not reliable: measured on
+ * 2026-12-20, four of the six models it labels text-only read a two-colour image
+ * correctly (glm-5.4, deepseek-v4-flash, deepseek-v4.1-flash-eco and its -1214
+ * build) while deepseek-v4-pro and minimax-m4 answered "cannot-see". The
+ * generated catalog does not agree either, so neither list can be trusted as an
+ * authority on vision. Advertising images for a blind model is not free either,
+ * so this stays opt-in per id instead of a guess in either direction.
+ */
+export function applyVisionOverride(
+  models: readonly RouterChatModel[],
+  ids: readonly string[],
+): RouterChatModel[] {
+  const wanted = new Set(ids.map((id) => id.trim()).filter(Boolean));
+  if (wanted.size === 0) return [...models];
+  return models.map((model) =>
+    wanted.has(model.id) && !model.input.includes("image")
+      ? { ...model, input: [...model.input, "image" as const] }
+      : model,
+  );
+}
+
+/** Ids named by an override that the catalog does not contain (typos, stale pins). */
+export function unknownVisionIds(models: readonly RouterChatModel[], ids: readonly string[]): string[] {
+  const present = new Set(models.map((model) => model.id));
+  return [...new Set(ids.map((id) => id.trim()).filter(Boolean))].filter((id) => !present.has(id));
+}
+
+/** Parse `OPENDESIGN_VISION_MODELS`, accepting commas or whitespace. */
+export function parseVisionOverrides(raw: string | undefined): string[] {
+  return (raw ?? "").split(/[,\s]+/).map((id) => id.trim()).filter(Boolean);
+}
+
+/**
  * Family key: the id without trailing version segments, so a model the catalog
  * has not seen yet (muse-ember-1.1) can borrow the price of its sibling
  * (muse-ember-1.0) without guessing across unrelated models.
