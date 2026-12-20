@@ -31,6 +31,8 @@ First cut, unpublished.
   correctly, while the other two answer "cannot-see" with and without one. Neither the API nor the
   model pages can be trusted on vision, and advertising images for a blind model is not free, so the
   override is per id and opt-in.
+- `npm run check-tarball` now also runs `pi install npm:<name>@file:<tarball>` and requires the installed
+  copy to register the catalog, so the path a user takes after `npm publish` is proven before publishing.
 - `test/workflow.test.ts` asserts the publish workflow's invariants (tags only, pinned actions, no
   dependency install in the token job, tag matches the manifest, republish guard, post-publish poll) so a
   one-line regression cannot reintroduce a hole.

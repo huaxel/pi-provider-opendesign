@@ -152,7 +152,7 @@ always fails with the valid list, so a typo cannot silently select a different m
 ```sh
 npm run check            # tsc --noEmit && node --test && npm run smoke
 npm run smoke            # load the extension through the real Pi CLI
-npm run check-tarball    # pack, extract, and load the artifact through the CLI
+npm run check-tarball    # pack, extract, load it, then install it through Pi's npm path
 npm run coverage         # c8-free V8 coverage with the CI floors (99% lines, 88% branches)
 ```
 
@@ -170,6 +170,12 @@ covers both auth surfaces, pinning, and `/opendesign-refresh` by running its han
 a live refresh re-registers the router's list, a failure re-registers from the snapshot, with no
 snapshot it re-registers the shipped catalog, and a refresh that cannot register reports the error and
 keeps the working catalog — waiting for idle first, and reporting the source.
+
+`scripts/verify-tarball.mjs` is the artifact gate. It packs, extracts, asserts the ten files that must
+ship, walks every relative import, matches the CHANGELOG to the version, loads the extracted copy through
+the real CLI, and finally runs `pi install npm:<name>@file:<tarball>` — the same install path the user
+takes after `npm publish`, with the registry excluded — requiring the installed copy to register the same
+models. A broken `pi` manifest or a `files` mistake therefore fails before the irreversible publish.
 
 `test/workflow.test.ts` holds the publish workflow to its own rules: tags only, every action pinned to a
 commit, no dependency install in the job that mints the npm token, and a tag that must match the

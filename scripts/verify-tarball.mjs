@@ -119,9 +119,45 @@ try {
   const missing = catalogIds.filter((id) => !registered.includes(id));
   if (missing.length > 0) fail(`the packed extension did not register: ${missing.join(", ")}`);
 
+  // The publisher's next step is `npm publish` and the user's is
+  // `pi install npm:@juanbenjumea/pi-provider-opendesign`. A local `file:`
+  // specifier runs that exact install path, registry excluded, so a broken
+  // manifest or a `files` mistake that only appears after npm unpacks the
+  // artifact fails here instead of after the irreversible publish.
+  const npmAgent = join(scratch, "npm-agent");
+  mkdirSync(npmAgent, { recursive: true });
+  const spec = `npm:${manifest.name}@file:${join(scratch, packed)}`;
+  try {
+    execFileSync(piBin, ["--agent-dir", npmAgent, "install", spec], {
+      encoding: "utf8",
+      stdio: "pipe",
+      env: { ...process.env, PI_CODING_AGENT_DIR: npmAgent },
+    });
+  } catch (error) {
+    fail(`pi install ${spec} failed: ${(error.stderr || error.message || "").toString().slice(0, 400)}`);
+  }
+  const installedOutput = execFileSync(piBin, ["--agent-dir", npmAgent, "--no-session", "--list-models"], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PI_CODING_AGENT_DIR: npmAgent,
+      OPENDESIGN_API_KEY: "sk-tarball",
+      OPENDESIGN_BASE_URL: "http://127.0.0.1:9",
+      OPENDESIGN_MODELS_CACHE: join(npmAgent, "models.json"),
+    },
+  });
+  const fromNpm = installedOutput
+    .split("\n")
+    .filter((line) => line.startsWith("opendesign "))
+    .map((line) => line.trim().split(/\s+/)[1]);
+  if (fromNpm.length !== catalogIds.length) {
+    fail(`the npm-installed package registered ${fromNpm.length} models, expected ${catalogIds.length}`);
+  }
+
   const size = statSync(join(scratch, packed)).size;
   console.log(`ok: ${packed} (${(size / 1024).toFixed(0)} kB) ships ${REQUIRED.length} required files`);
   console.log(`ok: the packed extension registers all ${catalogIds.length} models through the real CLI`);
+  console.log(`ok: pi install npm:${manifest.name}@file:… installs it and registers the same ${fromNpm.length} models`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
