@@ -91,6 +91,14 @@ try {
 // be a deliberate edit.
 if (current) {
   const known = [...current.matchAll(/^    id: "([^"]+)",$/gm)].map((match) => match[1]);
+  // An empty read means the renderer's shape changed, not that the catalog is
+  // empty; without this the guard above silently guards nothing.
+  if (known.length < MIN_MODELS) {
+    throw new Error(
+      `could not read model ids from the existing catalog (found ${known.length}); ` +
+        "the rendered shape probably changed, so the id-loss guard cannot run.",
+    );
+  }
   const fresh = new Set(models.map((model) => model.id));
   const lost = known.filter((id) => !fresh.has(id));
   if (lost.length > 0) {

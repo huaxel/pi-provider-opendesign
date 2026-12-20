@@ -80,9 +80,10 @@ export default async function opendesign(pi: ExtensionAPI): Promise<void> {
       apiKey: `$${OPENDESIGN_API_KEY_ENV}`,
       api: "openai-completions",
       headers: { "user-agent": "pi-provider-opendesign" },
-      // An offline start cannot know entitlement, so only the live and cached
-      // catalogs reject an unlisted pin.
-      models: selectModels(models, requested, { allowUnlisted: source === "fallback" }),
+      // Entitlement is knowable only when a key discovered the list. A keyless
+      // start can neither prove nor disprove a pin, so refusing one there would
+      // break a session that has no way to check it.
+      models: selectModels(models, requested, { allowUnlisted: source === "fallback" || !resolveApiKey() }),
       // Router keys do not expire; validating login keeps a bad key from
       // surfacing as a 401 on the first request.
       oauth: {

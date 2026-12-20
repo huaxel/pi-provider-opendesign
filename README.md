@@ -21,9 +21,11 @@ Resolution order:
    offline or unauthenticated start still shows the real limits.
 3. **Generated catalog** in `models.ts`, from the router's public model pages.
 
-A limit the router omits is never filled from the marketing page: the completion cap falls back to
-16,384 and an unstated context window to the catalog's figure or 32,768, so a real model stays callable
-without inheriting an overstated number.
+The completion cap is never taken from the marketing page — that page advertises 393K for a model that
+answers 128K, and Pi sends the cap as `max_tokens` on every request. An omitted cap falls back to Pi's
+own 16,384. An omitted *window* does use the catalog's figure when the catalog knows the model, because
+the page figure tracked the API within 0.2% in every case observed and a 32,768 default would shrink a
+million-token model to a thirtieth of its capacity; a model the catalog does not know gets 32,768.
 
 Prices are the exception: `/v1/models` carries no numeric price, so per-1M rates always come from the
 generated catalog. An id the catalog has not seen yet borrows the price of the single sibling in its
@@ -32,14 +34,21 @@ id with no sibling, reports zero cost and a `price unknown` label rather than a 
 entries (e.g. the `magi-2` video generator) are not registered.
 
 The snapshot records when it was written, the base URL it came from, and a hash prefix of the key that
-produced it (never the key itself). A snapshot from another key or another router is ignored, so one
-account's entitled list cannot be served to another. A snapshot older than a week is still used (it
-beats the marketing figures) but the startup warning reports its age, and a snapshot in the older
-bare-array format is reported as having an unknown age. Discovery failures that are really auth
-failures (`401`/`403`) name the remedy: run `/login opendesign`.
+produced it (never the key itself). The base URL is compared with trailing slashes stripped, so
+`https://host/v1/` and `https://host/v1` are the same endpoint for both the request and the snapshot.
+With a key, a snapshot from another key is ignored, so one account's entitled list is not served to
+another. Without a key there is no identity to compare, so a start before `/login` uses whatever
+snapshot matches the base URL — that is the one case where a foreign list can be shown, and the warning
+names the snapshot's age. Rotating a key also discards the old snapshot until the next discovery
+succeeds; discovery runs at every start, so that costs one request. A snapshot older than a week is
+still used (it beats the marketing figures) but the startup warning reports its age, and a snapshot in
+the older bare-array format is reported as having an unknown age. Discovery failures that are really
+auth failures (`401`/`403`) name the remedy: run `/login opendesign`.
 
-`/opendesign-refresh` re-runs discovery mid-session. If the fresh catalog cannot be registered (for
-example a pinned model the router no longer offers), it reports the failure and keeps the working
+`/opendesign-refresh` re-runs discovery mid-session. The snapshot still records what the router
+answered — that is a discovery result, not a registration result — so a failed refresh leaves a fresh
+snapshot and an unchanged in-memory catalog. If the fresh catalog cannot be registered (for example a
+pinned model the router no longer offers), it reports the failure and keeps the working
 catalog instead of leaving the session without a provider.
 
 ### Generated catalog
@@ -110,11 +119,12 @@ OPENDESIGN_API_KEY=sk-... pi --model opendesign/deepseek-v4.1-flash
 | `OPENDESIGN_CATALOG_TIMEOUT_MS` | Discovery timeout, clamped to 500-30000 ms (default 5000) |
 | `OPENDESIGN_DISABLE` | `1` skips registration entirely |
 
-`OPENDESIGN_MODEL` pins one model. With a live or cached catalog, an id the router does not list is
-refused at startup: `/v1/models` is the entitled set, and other ids answer `403 tier_model_not_entitled`
-(for example `gpt-6.3-astra` on the current plan). An offline, unauthenticated start cannot know
-entitlement, so there a pin still resolves from the generated catalog. An unknown id always fails with
-the valid list, so a typo cannot silently select a different model.
+`OPENDESIGN_MODEL` pins one model. With a key and a live or cached catalog, an id the router does not
+list is refused at startup: `/v1/models` is the entitled set, and other ids answer
+`403 tier_model_not_entitled` (for example `gpt-6.3-astra` on the current plan). Without a key —
+`/login` not done, no `OPENDESIGN_API_KEY` — entitlement cannot be checked at all, so a pin resolves
+from the generated catalog even when a snapshot is present, and the session still starts. An unknown id
+always fails with the valid list, so a typo cannot silently select a different model.
 
 ## Checks
 

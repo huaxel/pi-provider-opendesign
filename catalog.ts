@@ -108,10 +108,13 @@ function positive(value: unknown): number | undefined {
 /**
  * Build a provider model from a live entry, borrowing names and prices.
  *
- * Token limits come from the router only. The catalog's figures are marketing
- * numbers the router overstates, so borrowing them here would reintroduce the
- * error live discovery exists to remove; a field the router omits gets a
- * conservative cap instead.
+ * The completion cap is never borrowed: the catalog's cap is the marketing number
+ * the router overstates (393K for a model that answers 128K), and Pi sends it as
+ * `max_tokens` on every request. An omitted cap gets Pi's default instead.
+ *
+ * A window the router omits does fall back to the catalog, because a rounded page
+ * figure tracked the API within 0.2% in every case observed, while a 32K default
+ * would silently shrink a million-token model to a thirtieth of its capacity.
  */
 export function toModelConfig(
   info: LiveModelInfo,
@@ -149,10 +152,11 @@ export function mergeCatalog(
     // Video and image generators cannot serve a chat turn.
     const outputs = info.architecture?.output_modalities;
     if (outputs && outputs.length > 0 && !outputs.includes("text")) continue;
-    const model = toModelConfig(info, fallback);
-    if (model.contextWindow <= 0 || model.maxTokens <= 0) continue;
+    // contextWindow and maxTokens are positive by construction (defaults, then a
+    // clamp), and the snapshot reader rejects a hand-edited zero, so nothing is
+    // filtered for a missing number.
     seen.add(info.id);
-    models.push(model);
+    models.push(toModelConfig(info, fallback));
   }
   return models.sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -168,7 +172,7 @@ export async function fetchLiveCatalog(options: {
   const signal = options.signal
     ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
     : AbortSignal.timeout(timeoutMs);
-  const response = await fetch(`${(options.baseUrl ?? resolveBaseUrl()).replace(/\/$/, "")}/models`, {
+  const response = await fetch(`${normalizeBaseUrl(options.baseUrl ?? resolveBaseUrl())}/models`, {
     headers: {
       authorization: `Bearer ${options.apiKey}`,
       "user-agent": "pi-provider-opendesign",
@@ -218,9 +222,22 @@ export function snapshotMatches(
   snapshot: CatalogSnapshot,
   options: { baseUrl?: string; apiKey?: string } = {},
 ): boolean {
-  if (snapshot.baseUrl && snapshot.baseUrl !== (options.baseUrl ?? resolveBaseUrl())) return false;
+  if (
+    snapshot.baseUrl &&
+    normalizeBaseUrl(snapshot.baseUrl) !== normalizeBaseUrl(options.baseUrl ?? resolveBaseUrl())
+  ) {
+    return false;
+  }
   if (!snapshot.keyFingerprint || !options.apiKey) return true;
   return snapshot.keyFingerprint === fingerprint(options.apiKey);
+}
+
+/**
+ * One spelling of a base URL, so `https://host/v1/` and `https://host/v1` are the
+ * same endpoint for the request and for the snapshot binding.
+ */
+function normalizeBaseUrl(value: string): string {
+  return value.replace(/\/+$/, "");
 }
 
 /** Key identity for snapshot binding. The key itself is never written. */
@@ -279,9 +296,10 @@ export function writeCachedCatalog(
   binding: { baseUrl?: string; apiKey?: string } = {},
 ): void {
   const temporary = `${path}.${process.pid}.tmp`;
+  const baseUrl = normalizeBaseUrl(binding.baseUrl ?? resolveBaseUrl());
   const record = {
     savedAt: Date.now(),
-    baseUrl: binding.baseUrl ?? resolveBaseUrl(),
+    ...(baseUrl ? { baseUrl } : {}),
     ...(binding.apiKey ? { keyFingerprint: fingerprint(binding.apiKey) } : {}),
     models,
   };

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -295,6 +295,12 @@ test("a refresh that cannot register reports the failure and keeps the working c
     assert.equal(providers.length, 1, "a failed refresh must not replace the registration");
     assert.match(notifications[0]?.message ?? "", /refresh failed: .*not offered to this API key/);
     assert.equal(notifications[0]?.level, "error");
+
+    // The snapshot records what the router answered, whether or not the pinned
+    // model could be registered from it; the next start then warns about the pin
+    // rather than about the network.
+    const recached = JSON.parse(readFileSync(process.env.OPENDESIGN_MODELS_CACHE as string, "utf8"));
+    assert.deepEqual(recached.models.map((model: { id: string }) => model.id), ["deepseek-v4.1-flash"]);
   } finally {
     globalThis.fetch = realFetch;
     rmSync(dir, { recursive: true, force: true });
@@ -302,6 +308,51 @@ test("a refresh that cannot register reports the failure and keeps the working c
       ["OPENDESIGN_API_KEY", previous.key],
       ["OPENDESIGN_MODEL", previous.model],
       ["OPENDESIGN_MODELS_CACHE", previous.cache],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("a keyless start with an old snapshot still honours a pin the snapshot lacks", async () => {
+  // Regression: consulting the snapshot without a key made the cache
+  // authoritative, so a pin it did not contain threw before registerProvider and
+  // the extension failed to load -- with no /opendesign-refresh to recover.
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-keyless-pin-"));
+  const previous = {
+    key: process.env.OPENDESIGN_API_KEY,
+    model: process.env.OPENDESIGN_MODEL,
+    cache: process.env.OPENDESIGN_MODELS_CACHE,
+    agent: process.env.PI_CODING_AGENT_DIR,
+  };
+  process.env.PI_CODING_AGENT_DIR = dir;
+  delete process.env.OPENDESIGN_API_KEY;
+  process.env.OPENDESIGN_MODEL = "gpt-6.3-astra";
+  const cache = join(dir, "models.json");
+  process.env.OPENDESIGN_MODELS_CACHE = cache;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
+  try {
+    // A week-old snapshot from an earlier login, missing the pinned id.
+    writeCachedCatalog([ROUTER_MODELS[0]!], cache, { apiKey: "sk-older" });
+    const { pi, providers, commands } = fakePi();
+    await opendesign(pi as never);
+
+    assert.equal(providers.length, 1, "a keyless start must still register");
+    const models = providers[0]?.config.models as Array<{ id: string }>;
+    assert.deepEqual(models.map((model) => model.id), ["gpt-6.3-astra"]);
+    assert.deepEqual(commands, ["opendesign-refresh"]);
+  } finally {
+    globalThis.fetch = realFetch;
+    rmSync(dir, { recursive: true, force: true });
+    for (const [name, value] of [
+      ["OPENDESIGN_API_KEY", previous.key],
+      ["OPENDESIGN_MODEL", previous.model],
+      ["OPENDESIGN_MODELS_CACHE", previous.cache],
+      ["PI_CODING_AGENT_DIR", previous.agent],
     ] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

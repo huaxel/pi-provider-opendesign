@@ -415,10 +415,23 @@ test("discovery sends the bearer token to /models, tolerating a trailing slash",
   assert.equal(seen[0]?.authorization, "Bearer sk-bearer");
 });
 
+test("a snapshot written with a trailing slash matches the plain spelling", () => {
+  const path = tempCachePath();
+  writeCachedCatalog([deepseek], path, { baseUrl: "https://router.example/v1///" });
+  const snapshot = readCachedCatalog(path);
+  assert.equal(snapshot?.baseUrl, "https://router.example/v1");
+  assert.equal(snapshotMatches(snapshot!, { baseUrl: "https://router.example/v1/" }), true);
+  assert.equal(snapshotMatches(snapshot!, { baseUrl: "https://elsewhere/v1" }), false);
+});
+
 test("a snapshot is bound to its base URL and key, and serves an unauthenticated start", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "opendesign-cache-binding-"));
-  const path = join(dir, "models.json");
+  const path = tempCachePath();
   const previous = process.env.OPENDESIGN_MODELS_CACHE;
+  const realFetch = globalThis.fetch;
+  // Discovery must not reach the network from a unit test: any attempt fails.
+  globalThis.fetch = (async () => {
+    throw new Error("offline");
+  }) as typeof fetch;
   process.env.OPENDESIGN_MODELS_CACHE = path;
   const one = { apiKey: "sk-one", baseUrl: "https://router.example/v1" };
   try {
@@ -439,10 +452,19 @@ test("a snapshot is bound to its base URL and key, and serves an unauthenticated
     assert.equal(unauthenticated.models.length, 1);
     assert.match(unauthenticated.warning ?? "", /no API key/);
 
-    // Another key must not inherit this account's entitled set.
+    // Another key must not inherit this account's entitled set, and the failure
+    // must not be mistaken for a network error.
     const otherKey = await loadCatalog({ apiKey: "sk-two", baseUrl: one.baseUrl, timeoutMs: 300 });
     assert.equal(otherKey.source, "fallback");
+
+    // The same endpoint spelled with a trailing slash is the same endpoint. The
+    // request path strips it, so the binding must strip it too.
+    assert.equal(snapshotMatches(snapshot, { ...one, baseUrl: `${one.baseUrl}/` }), true);
+    const slashed = await loadCatalog({ apiKey: one.apiKey, baseUrl: `${one.baseUrl}/` });
+    assert.equal(slashed.source, "cache");
+    assert.equal(slashed.models.length, 1);
   } finally {
+    globalThis.fetch = realFetch;
     if (previous === undefined) delete process.env.OPENDESIGN_MODELS_CACHE;
     else process.env.OPENDESIGN_MODELS_CACHE = previous;
   }

@@ -9,10 +9,14 @@ First cut, unpublished.
   is registered instead of dropped. Previously a missing cap produced either the overstated 393K or a
   silently missing model.
 - Cache-write prices now take the router rate like every other price; 12 discounted models had shipped
-  the list rate (up to 33% high).
+  the list rate, up to 5.3% high (the router rate is 5% below list).
 - A snapshot is bound to its base URL and a hash prefix of the key that wrote it, and is used on a start
   before `/login` too. Another account's snapshot is no longer reused.
-- `refresh-models.mjs` refuses to drop an id the existing catalog has, so a page that stops parsing
+- A keyless start that finds a snapshot no longer treats it as proof of entitlement: a pin the snapshot
+  lacks used to throw before registration, leaving the extension unloaded with no `/opendesign-refresh`
+  to recover. The snapshot binding also ignores trailing slashes, so one endpoint is not two.
+- `refresh-models.mjs` refuses to drop an id the existing catalog has, and fails loudly when the
+  existing catalog cannot be read (a renderer change used to disable that guard silently), so a page that stops parsing
   cannot shrink the catalog while the drift check stays green.
 - `refresh-models.mjs` bounds each page request at 30 seconds, so an unresponsive host fails the weekly
   catalog job instead of stalling it until the runner limit.
