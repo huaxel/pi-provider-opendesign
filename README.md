@@ -111,7 +111,7 @@ npm run check-tarball    # pack, extract, and load the artifact through the CLI
 
 `test/catalog.test.ts` covers the merge rules (live limits over marketing limits, completion caps
 clamped to the context window, disabled and non-chat entries dropped, family pricing, `price unknown`
-labelling), snapshot ages, the cache round-trip, the timeout clamp, and the live → cache → catalog fallback chain with
+labelling), snapshot ages and atomic writes, the cache round-trip, the timeout clamp, and the live → cache → catalog fallback chain with
 a stubbed fetch. `test/auth.test.ts` covers login validation, its failure modes, and the credential
 helpers. `test/parse.test.ts` covers the scraper against page fixtures: official-list and discounted
 pages, missing price or limit blocks, non-chat pages, and the catalog index. `test/provider.test.ts`

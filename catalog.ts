@@ -11,7 +11,7 @@
  * generated catalog, keyed by model id.
  */
 import { getAgentDir, readStoredCredential } from "@earendil-works/pi-coding-agent";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -220,10 +220,22 @@ export function readCachedCatalog(path = catalogCachePath()): CatalogSnapshot | 
   }
 }
 
+/**
+ * Write the snapshot atomically: a concurrent session, a full disk, or a killed
+ * process must not leave a half-written file that later reads as no snapshot at
+ * all. The rename within one directory is the atomic step.
+ */
 export function writeCachedCatalog(models: readonly RouterChatModel[], path = catalogCachePath()): void {
+  const temporary = `${path}.${process.pid}.tmp`;
   try {
-    writeFileSync(path, `${JSON.stringify({ savedAt: Date.now(), models }, null, 1)}\n`);
+    writeFileSync(temporary, `${JSON.stringify({ savedAt: Date.now(), models }, null, 1)}\n`);
+    renameSync(temporary, path);
   } catch (error) {
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // Nothing to clean up; the write itself already failed.
+    }
     console.warn(`[opendesign] could not cache the catalog at ${path}: ${(error as Error).message}`);
   }
 }

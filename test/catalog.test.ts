@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
@@ -336,4 +336,26 @@ test("a hanging router is bounded by the discovery timeout", async () => {
     if (previous === undefined) delete process.env.OPENDESIGN_MODELS_CACHE;
     else process.env.OPENDESIGN_MODELS_CACHE = previous;
   }
+});
+
+test("a snapshot is written atomically and leaves no debris behind", () => {
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-cache-atomic-"));
+  const path = join(dir, "models.json");
+  writeCachedCatalog([deepseek], path);
+  // No temporary sibling survives a successful write.
+  const leftovers = readdirSync(dir).filter((entry) => entry !== "models.json");
+  assert.deepEqual(leftovers, [], `unexpected files: ${leftovers.join(", ")}`);
+  assert.equal(JSON.parse(readFileSync(path, "utf8")).models.length, 1);
+
+  // A write into a missing directory warns instead of throwing, and the old
+  // snapshot stays readable.
+  const before = readFileSync(path, "utf8");
+  writeCachedCatalog([deepseek], join(dir, "missing", "models.json"));
+  assert.equal(readFileSync(path, "utf8"), before);
+  assert.ok(readCachedCatalog(path), "the previous snapshot must survive a failed write");
+
+  // A half-written file is rejected rather than parsed as a short catalog.
+  const truncated = join(dir, "truncated.json");
+  writeFileSync(truncated, '{"savedAt": 1, "models": [{"id": "x"');
+  assert.equal(readCachedCatalog(truncated), undefined);
 });
