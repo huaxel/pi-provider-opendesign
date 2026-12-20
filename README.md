@@ -109,8 +109,14 @@ helpers. `test/parse.test.ts` covers the scraper against page fixtures: official
 pages, missing price or limit blocks, non-chat pages, and the catalog index. `test/provider.test.ts`
 covers both auth surfaces, the refresh command, and pinning.
 
-`test/smoke.mjs` is the end-to-end check: it writes a throwaway agent directory that lists `index.ts`
-as an extension, runs the real `pi --list-models`, and asserts that every id in `models.ts` registers,
-that `OPENDESIGN_MODEL` pins one model, and that `OPENDESIGN_DISABLE=1` registers nothing. Discovery is
-pointed at a closed local port, so it exercises the fallback path without a network or a credential
-(`--list-models` only shows providers that have a key, which a dummy one supplies).
+`test/smoke.mjs` is the end-to-end check. It writes a throwaway agent directory that lists `index.ts`
+as an extension and runs the real `pi --list-models` against a fake router on `127.0.0.1`:
+
+1. **live** — serves four `/v1/models` entries (known, family-priced, unknown, and a video model), and
+   asserts the three chat models register while the video model is dropped
+2. **cache** — with the router closed, asserts the snapshot written by the first run is reused
+3. **fallback** — snapshot removed and the port closed, asserts every id in `models.ts` registers
+4. **pinning and disable** — `OPENDESIGN_MODEL` registers one model, `OPENDESIGN_DISABLE=1` registers none
+
+No network and no real key are involved; a dummy `OPENDESIGN_API_KEY` exists only because
+`--list-models` hides providers without a credential.
