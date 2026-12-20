@@ -233,6 +233,9 @@ Trusted publishing requires a first publish that exists on the registry, so the 
 out by hand (`npm publish --access public`), with the trusted publisher then configured on npmjs.com for
 this repository and `publish.yml`.
 
+Before the first publish, `npm publish --dry-run --access public` needs no credentials and prints what
+would be uploaded — the same ten files the artifact gate checks, 23 kB, tag `latest`, public access.
+
 There is no `workflow_dispatch`: a manual run could publish whatever version an arbitrary branch
 carries. The verify job also refuses a tag whose name does not match `package.json` (`v0.2.0` must
 carry `0.2.0`), and the publish job installs no dependencies — the only job that can mint an npm token
