@@ -71,6 +71,13 @@ That adds `image` to those models' input without touching any other, and an id t
 is reported at startup instead of being ignored. Verify a model yourself before adding it: attach an
 image whose answer you know and ask for it.
 
+What the override changes is Pi's request shaping, not the router's: for a model declared text-only Pi
+replaces every image block with `"(image omitted: model does not support images)"`
+(`pi-ai/dist/api/transform-messages.js`, `downgradeUnsupportedImages`), so the model is told it cannot
+see the picture. Measured end to end through this provider with a 4x1 red|blue PNG: `glm-5.4` answered
+`cannot-see` without the override and `red,blue` with it. Forcing the override onto `deepseek-v4-pro`,
+which is genuinely blind, produced `cannot-see` rather than an invented answer.
+
 ### Generated catalog
 
 ```sh

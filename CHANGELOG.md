@@ -33,6 +33,10 @@ First cut, unpublished.
   override is per id and opt-in.
 - `npm run check-tarball` now also runs `pi install npm:<name>@file:<tarball>` and requires the installed
   copy to register the catalog, so the path a user takes after `npm publish` is proven before publishing.
+- Verified end to end through Pi: without the override Pi replaces the image with
+  `"(image omitted: model does not support images)"` (`downgradeUnsupportedImages`), so `glm-5.4` answers
+  `cannot-see`; with it the same turn answers `red,blue`. A blind model given the override answers
+  `cannot-see` instead of inventing a description.
 - `test/workflow.test.ts` asserts the publish workflow's invariants (tags only, pinned actions, no
   dependency install in the token job, tag matches the manifest, republish guard, post-publish poll) so a
   one-line regression cannot reintroduce a hole.
