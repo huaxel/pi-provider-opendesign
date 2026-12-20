@@ -146,6 +146,10 @@ a live refresh re-registers the router's list, a failure re-registers from the s
 snapshot it re-registers the shipped catalog, and a refresh that cannot register reports the error and
 keeps the working catalog — waiting for idle first, and reporting the source.
 
+`test/workflow.test.ts` holds the publish workflow to its own rules: tags only, every action pinned to a
+commit, no dependency install in the job that mints the npm token, and a tag that must match the
+manifest. Each assertion is a property someone could otherwise remove in one line.
+
 `test/smoke.mjs` is the end-to-end check. It writes a throwaway agent directory that lists `index.ts`
 as an extension and runs the real `pi --list-models` against a fake router on `127.0.0.1`:
 

@@ -22,6 +22,9 @@ First cut, unpublished.
   catalog job instead of stalling it until the runner limit.
 - `/opendesign-refresh` reports a registration failure and keeps the working catalog instead of leaving
   the command rejected.
+- `test/workflow.test.ts` asserts the publish workflow's invariants (tags only, pinned actions, no
+  dependency install in the token job, tag matches the manifest, republish guard, post-publish poll) so a
+  one-line regression cannot reintroduce a hole.
 - `publish.yml` lost `workflow_dispatch` (a manual run could publish an arbitrary branch's version),
   no longer installs dependencies in the job that mints the npm token, and refuses a tag that does not
   match `package.json`.
