@@ -97,7 +97,8 @@ list, so a typo cannot silently select a different model.
 ## Checks
 
 ```sh
-npm run check            # tsc --noEmit && node --test
+npm run check            # tsc --noEmit && node --test && npm run smoke
+npm run smoke            # load the extension through the real Pi CLI
 ```
 
 `test/catalog.test.ts` covers the merge rules (live limits over marketing limits, completion caps
@@ -107,3 +108,9 @@ a stubbed fetch. `test/auth.test.ts` covers login validation, its failure modes,
 helpers. `test/parse.test.ts` covers the scraper against page fixtures: official-list and discounted
 pages, missing price or limit blocks, non-chat pages, and the catalog index. `test/provider.test.ts`
 covers both auth surfaces, the refresh command, and pinning.
+
+`test/smoke.mjs` is the end-to-end check: it writes a throwaway agent directory that lists `index.ts`
+as an extension, runs the real `pi --list-models`, and asserts that every id in `models.ts` registers,
+that `OPENDESIGN_MODEL` pins one model, and that `OPENDESIGN_DISABLE=1` registers nothing. Discovery is
+pointed at a closed local port, so it exercises the fallback path without a network or a credential
+(`--list-models` only shows providers that have a key, which a dummy one supplies).

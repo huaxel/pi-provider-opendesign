@@ -42,7 +42,8 @@
     "typecheck": "tsc --noEmit",
     "refresh-models": "node scripts/refresh-models.mjs",
     "check-models": "node scripts/refresh-models.mjs --check",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test && npm run smoke",
+    "smoke": "node test/smoke.mjs"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",

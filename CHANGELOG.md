@@ -24,4 +24,7 @@ First cut, unpublished.
   a catalog that lost most models or contains duplicate ids; `--check` fails on drift. Its parser lives
   in `scripts/lib/catalog-parse.mjs` and is fixture-tested: a page missing a price or limit block is
   rejected instead of half-parsed.
+- `test/smoke.mjs` loads the extension through the real Pi CLI in a throwaway agent directory and
+  asserts the fallback catalog registers in full, that `OPENDESIGN_MODEL` pins one model, and that
+  `OPENDESIGN_DISABLE=1` registers nothing; it runs as part of `npm run check` and in CI.
 - CI: typecheck and tests on the Node floor, LTS, and current; the catalog drift check runs weekly.
