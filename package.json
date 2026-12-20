@@ -43,7 +43,8 @@
     "refresh-models": "node scripts/refresh-models.mjs",
     "check-models": "node scripts/refresh-models.mjs --check",
     "check": "npm run typecheck && npm test && npm run smoke",
-    "smoke": "node test/smoke.mjs"
+    "smoke": "node test/smoke.mjs",
+    "check-tarball": "node scripts/verify-tarball.mjs"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",

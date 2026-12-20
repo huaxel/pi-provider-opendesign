@@ -31,6 +31,11 @@ jobs:
         env:
           npm_config_engine_strict: ${{ matrix.node == '22.19.0' }}
       - run: npm run check
+      # `files` decides what ships; an artifact that cannot load is invisible
+      # until someone installs it, so pack and load it once.
+      - name: The packed tarball loads
+        if: matrix.node == '22.x'
+        run: npm run check-tarball
       # tsc and the tests must not rewrite tracked files.
       - run: git diff --exit-code
       - name: Dependency advisories (high or critical block)

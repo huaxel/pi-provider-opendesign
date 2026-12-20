@@ -31,6 +31,11 @@ First cut, unpublished.
   rejected instead of half-parsed.
 - A hanging router is proven bounded: discovery rejects near the timeout and startup falls back
   instead of waiting.
+- `scripts/verify-tarball.mjs` packs the artifact, extracts it, and loads that copy through the real
+  CLI, so a `files` entry that drops a module fails in CI rather than after an install.
+- `.github/workflows/publish.yml` publishes on a `v*.*.*` tag only: it verifies, refuses to republish an
+  existing version, exchanges a GitHub OIDC token for an npm token, and polls the registry until the
+  artifact is downloadable.
 - `test/smoke.mjs` loads the extension through the real Pi CLI in a throwaway agent directory against
   a fake router: live discovery (dropping a video model), reuse of the cached snapshot after the
   router disappears, the generated-catalog fallback, `OPENDESIGN_MODEL` pinning, and

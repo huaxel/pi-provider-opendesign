@@ -106,6 +106,7 @@ the valid list, so a typo cannot silently select a different model.
 ```sh
 npm run check            # tsc --noEmit && node --test && npm run smoke
 npm run smoke            # load the extension through the real Pi CLI
+npm run check-tarball    # pack, extract, and load the artifact through the CLI
 ```
 
 `test/catalog.test.ts` covers the merge rules (live limits over marketing limits, completion caps
@@ -127,3 +128,33 @@ as an extension and runs the real `pi --list-models` against a fake router on `1
 
 No network and no real key are involved; a dummy `OPENDESIGN_API_KEY` exists only because
 `--list-models` hides providers without a credential.
+
+`scripts/verify-tarball.mjs` packs what npm would publish, extracts it, and checks the artifact holds
+together on its own: every file the extension imports is present, the newest `CHANGELOG.md` heading
+matches the version, and the extracted copy registers the whole catalog through the real CLI. CI runs
+it on one matrix entry; the publish workflow runs it again before any tag can ship.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `/model` does not list `opendesign` | No credential yet (`pi` hides credential-less providers): run `/login opendesign`, or export `OPENDESIGN_API_KEY`. |
+| Provider missing right after `/reload` | The extension failed to load; the error names the reason. A refused `OPENDESIGN_MODEL` is the usual one. |
+| `403 tier_model_not_entitled` on first request | The key is not entitled to that model. `/v1/models` is the entitled set; pick a model it lists. |
+| Startup warning `fallback catalog (…)` | Discovery failed, so the shipped catalog is in use. `HTTP 401`/`403` means the key: run `/login opendesign`. |
+| Startup warning `cache catalog (…; snapshot 30 days old)` | The router was unreachable and an old snapshot was reused. `/opendesign-refresh` once it is reachable. |
+| `node --experimental-strip-types: unknown` | Node older than 22.19; the package requires 22.19+ (see `engines`). |
+
+## Releasing
+
+Tags publish; nothing else does.
+
+1. Bump `version` in `package.json` and add the matching `CHANGELOG.md` heading.
+2. `npm run check && npm run check-tarball`.
+3. `git tag v0.1.0 && git push origin v0.1.0` — `.github/workflows/publish.yml` verifies, refuses to
+   republish an existing version, and publishes with provenance through npm trusted publishing
+   (no stored token).
+
+Trusted publishing requires a first publish that exists on the registry, so the very first version goes
+out by hand (`npm publish --access public`), with the trusted publisher then configured on npmjs.com for
+this repository and `publish.yml`.
