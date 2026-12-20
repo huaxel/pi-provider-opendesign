@@ -236,6 +236,18 @@ this repository and `publish.yml`.
 Before the first publish, `npm publish --dry-run --access public` needs no credentials and prints what
 would be uploaded — the same ten files the artifact gate checks, 23 kB, tag `latest`, public access.
 
+After that first hand-publish, verify it the way a user would — the registry lookup, then a clean agent
+directory installing from the registry rather than a local path:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://registry.npmjs.org/@juanbenjumea%2Fpi-provider-opendesign/0.1.0
+PI_CODING_AGENT_DIR=$(mktemp -d) pi install npm:@juanbenjumea/pi-provider-opendesign@0.1.0
+PI_CODING_AGENT_DIR=… OPENDESIGN_API_KEY=… pi --no-session --list-models | grep -c '^opendesign '
+```
+
+The first should print `200`; the install should report the package; the last should print `18` with the
+key this machine uses, or `60` without one.
+
 There is no `workflow_dispatch`: a manual run could publish whatever version an arbitrary branch
 carries. The verify job also refuses a tag whose name does not match `package.json` (`v0.2.0` must
 carry `0.2.0`), and the publish job installs no dependencies — the only job that can mint an npm token
