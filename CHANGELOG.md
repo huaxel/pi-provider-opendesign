@@ -21,4 +21,7 @@ First cut, unpublished.
 - Environment: `OPENDESIGN_API_KEY`, `OPENDESIGN_MODEL`, `OPENDESIGN_BASE_URL`,
   `OPENDESIGN_MODELS_CACHE`, `OPENDESIGN_CATALOG_TIMEOUT_MS`, `OPENDESIGN_DISABLE`.
 - `scripts/refresh-models.mjs` regenerates `models.ts` from the public model pages and refuses to write
-  a catalog that lost most models or contains duplicate ids; `--check` fails on drift.
+  a catalog that lost most models or contains duplicate ids; `--check` fails on drift. Its parser lives
+  in `scripts/lib/catalog-parse.mjs` and is fixture-tested: a page missing a price or limit block is
+  rejected instead of half-parsed.
+- CI: typecheck and tests on the Node floor, LTS, and current; the catalog drift check runs weekly.

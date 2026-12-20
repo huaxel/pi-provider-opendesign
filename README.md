@@ -38,7 +38,8 @@ npm run check-models     # exit 1 when models.ts is stale
 The script refuses to write a catalog that lost most models or contains duplicate ids, so a markup
 change on the site fails loudly instead of shipping an empty provider. The catalog supplies names,
 prices, and the offline model list; its token limits are advisory because live discovery overrides
-them.
+them. Parsing lives in `scripts/lib/catalog-parse.mjs` and is fixture-tested, so a page that loses its
+price block or limits is rejected rather than half-parsed.
 
 ## Install
 
@@ -103,4 +104,6 @@ npm run check            # tsc --noEmit && node --test
 clamped to the context window, disabled and non-chat entries dropped, family pricing, `price unknown`
 labelling), the cache round-trip, the timeout clamp, and the live → cache → catalog fallback chain with
 a stubbed fetch. `test/auth.test.ts` covers login validation, its failure modes, and the credential
-helpers. `test/provider.test.ts` covers both auth surfaces, the refresh command, and pinning.
+helpers. `test/parse.test.ts` covers the scraper against page fixtures: official-list and discounted
+pages, missing price or limit blocks, non-chat pages, and the catalog index. `test/provider.test.ts`
+covers both auth surfaces, the refresh command, and pinning.

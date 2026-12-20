@@ -7,7 +7,15 @@
     "noEmit": true,
     "strict": true,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ],
+    "allowJs": true,
+    "checkJs": false
   },
-  "include": ["index.ts", "models.ts", "test/**/*.ts"]
+  "include": [
+    "index.ts",
+    "models.ts",
+    "test/**/*.ts"
+  ]
 }

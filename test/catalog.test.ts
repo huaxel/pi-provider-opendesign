@@ -13,6 +13,7 @@ import {
   loadCatalog,
   mergeCatalog,
   readCachedCatalog,
+  resolveApiKey,
   selectModels,
   toModelConfig,
   writeCachedCatalog,
@@ -203,5 +204,41 @@ test("the discovery timeout is clamped to a sane range", () => {
   } finally {
     if (previous === undefined) delete process.env.OPENDESIGN_CATALOG_TIMEOUT_MS;
     else process.env.OPENDESIGN_CATALOG_TIMEOUT_MS = previous;
+  }
+});
+
+test("resolveApiKey prefers the stored credential and falls back to the environment", () => {
+  const dir = mkdtempSync(join(tmpdir(), "opendesign-auth-"));
+  const authFile = join(dir, "auth.json");
+  const previous = { dir: process.env.PI_CODING_AGENT_DIR, key: process.env.OPENDESIGN_API_KEY };
+  process.env.PI_CODING_AGENT_DIR = dir;
+  try {
+    delete process.env.OPENDESIGN_API_KEY;
+    assert.equal(resolveApiKey(), undefined, "no credential anywhere");
+
+    writeFileSync(authFile, JSON.stringify({ opendesign: { type: "api_key", key: " sk-stored " } }));
+    assert.equal(resolveApiKey(), "sk-stored");
+
+    // Pi resolves a stored credential before the env var, so discovery does too.
+    process.env.OPENDESIGN_API_KEY = "sk-env";
+    assert.equal(resolveApiKey(), "sk-stored");
+
+    writeFileSync(
+      authFile,
+      JSON.stringify({ opendesign: { type: "oauth", access: "sk-oauth", refresh: "r", expires: 1 } }),
+    );
+    assert.equal(resolveApiKey(), "sk-oauth", "the validating login stores an oauth-shaped credential");
+
+    writeFileSync(authFile, "{not json");
+    assert.equal(resolveApiKey(), "sk-env", "a broken auth.json must not break loading");
+
+    writeFileSync(authFile, JSON.stringify({ opendesign: { type: "api_key" } }));
+    assert.equal(resolveApiKey(), "sk-env");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    if (previous.dir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous.dir;
+    if (previous.key === undefined) delete process.env.OPENDESIGN_API_KEY;
+    else process.env.OPENDESIGN_API_KEY = previous.key;
   }
 });
