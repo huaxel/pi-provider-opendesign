@@ -73,14 +73,16 @@ export default async function opendesign(pi: ExtensionAPI): Promise<void> {
   const baseUrl = resolveBaseUrl();
   const requested = process.env[OPENDESIGN_MODEL_ENV];
 
-  const register = (models: readonly RouterChatModel[]): void => {
+  const register = (models: readonly RouterChatModel[], source: "live" | "cache" | "fallback"): void => {
     pi.registerProvider(OPENDESIGN_PROVIDER, {
       name: "OpenDesign",
       baseUrl,
       apiKey: `$${OPENDESIGN_API_KEY_ENV}`,
       api: "openai-completions",
       headers: { "user-agent": "pi-provider-opendesign" },
-      models: selectModels(models, requested),
+      // An offline start cannot know entitlement, so only the live and cached
+      // catalogs reject an unlisted pin.
+      models: selectModels(models, requested, { allowUnlisted: source === "fallback" }),
       // Router keys do not expire; validating login keeps a bad key from
       // surfacing as a 401 on the first request.
       oauth: {
@@ -99,14 +101,14 @@ export default async function opendesign(pi: ExtensionAPI): Promise<void> {
   } else if (catalog.warning) {
     console.warn(`[opendesign] ${catalog.source} catalog (${catalog.warning})`);
   }
-  register(catalog.models);
+  register(catalog.models, catalog.source);
 
   pi.registerCommand("opendesign-refresh", {
     description: "Refresh the OpenDesign Router model catalog",
     handler: async (_args, ctx) => {
       await ctx.waitForIdle();
       const fresh = await loadCatalog({ apiKey: resolveApiKey(), baseUrl, timeoutMs: resolveCatalogTimeoutMs() });
-      register(fresh.models);
+      register(fresh.models, fresh.source);
       ctx.ui.notify(`OpenDesign catalog refreshed: ${fresh.models.length} models (${fresh.source}).`, "info");
     },
   });

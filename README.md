@@ -90,9 +90,11 @@ OPENDESIGN_API_KEY=sk-... pi --model opendesign/deepseek-v4.1-flash
 | `OPENDESIGN_CATALOG_TIMEOUT_MS` | Discovery timeout, clamped to 500-30000 ms (default 5000) |
 | `OPENDESIGN_DISABLE` | `1` skips registration entirely |
 
-`OPENDESIGN_MODEL` accepts any id from the generated catalog even when live discovery omits it,
-because an explicit pin outranks catalog filtering. An unknown id fails at startup with the valid
-list, so a typo cannot silently select a different model.
+`OPENDESIGN_MODEL` pins one model. With a live or cached catalog, an id the router does not list is
+refused at startup: `/v1/models` is the entitled set, and other ids answer `403 tier_model_not_entitled`
+(for example `gpt-6.3-astra` on the current plan). An offline, unauthenticated start cannot know
+entitlement, so there a pin still resolves from the generated catalog. An unknown id always fails with
+the valid list, so a typo cannot silently select a different model.
 
 ## Checks
 

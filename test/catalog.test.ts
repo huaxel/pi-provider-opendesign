@@ -86,11 +86,26 @@ test("pinning resolves from live first, then the fallback catalog", () => {
     ["deepseek-v4.1-flash"],
   );
   assert.equal(selectModels(live, undefined).length, live.length);
-  // The API omits most marketing models; an explicit pin still resolves.
-  const pinned = selectModels(live, "gpt-6.3-astra");
+  assert.throws(() => selectModels(live, "not-a-router-model"), /not a router model/);
+});
+
+test("a live catalog refuses a pin the router would reject with a 403", () => {
+  const live = mergeCatalog([LIVE]);
+  // gpt-6.3-astra is on the marketing pages but not in this key's /v1/models,
+  // and the router answers 403 tier_model_not_entitled for it.
+  assert.throws(
+    () => selectModels(live, "gpt-6.3-astra", { allowUnlisted: false }),
+    /not offered to this API key.*tier_model_not_entitled/s,
+  );
+  // Offline and unauthenticated starts cannot know entitlement, so the pin resolves.
+  const pinned = selectModels(live, "gpt-6.3-astra", { allowUnlisted: true });
   assert.equal(pinned[0]?.id, "gpt-6.3-astra");
   assert.equal(pinned[0]?.cost.input, 8);
-  assert.throws(() => selectModels(live, "not-a-router-model"), /not a router model/);
+  // An id the catalog does not know fails either way.
+  assert.throws(
+    () => selectModels(live, "not-a-router-model", { allowUnlisted: false }),
+    /not a router model/,
+  );
 });
 
 test("catalog snapshots round-trip and reject junk", () => {

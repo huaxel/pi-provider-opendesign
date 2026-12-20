@@ -16,6 +16,8 @@ First cut, unpublished.
 - Validating login: the `OpenDesign (API key)` entry checks the pasted key against `/v1/models` before
   storing it.
 - `/opendesign-refresh` re-runs discovery mid-session.
+- `OPENDESIGN_MODEL` refuses a pin the router does not offer when the live or cached catalog is in use,
+  because `/v1/models` is the entitled set and unlisted ids answer `403 tier_model_not_entitled`.
 - Drops non-chat entries such as the `magi-2` video generator, and clamps a completion cap that exceeds
   the context window.
 - Environment: `OPENDESIGN_API_KEY`, `OPENDESIGN_MODEL`, `OPENDESIGN_BASE_URL`,

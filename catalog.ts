@@ -230,23 +230,38 @@ export async function loadCatalog(options: {
 }
 
 /**
- * Pin one model when OPENDESIGN_MODEL is set. A pinned id that the live catalog
- * omits still resolves from the generated fallback, because an explicit choice
- * outranks catalog filtering; only an unknown id is an error.
+ * Pin one model when OPENDESIGN_MODEL is set.
+ *
+ * The router's /v1/models is the entitled set: an unlisted model answers 403
+ * `tier_model_not_entitled`. So a pin that the live catalog omits is refused
+ * rather than registered into a guaranteed failure, unless the catalog came
+ * from the generated fallback (offline or unauthenticated start, where
+ * entitlement is unknown).
  */
 export function selectModels(
   models: readonly RouterChatModel[],
   requested: string | undefined,
-  fallback: readonly RouterChatModel[] = ROUTER_MODELS,
+  options: { fallback?: readonly RouterChatModel[]; allowUnlisted?: boolean } = {},
 ): RouterChatModel[] {
+  const { fallback = ROUTER_MODELS, allowUnlisted = true } = options;
   const wanted = requested?.trim();
   if (!wanted) return [...models];
-  const match = models.find((model) => model.id === wanted) ?? fallback.find((model) => model.id === wanted);
-  if (!match) {
+
+  const offered = models.find((model) => model.id === wanted);
+  if (offered) return [offered];
+
+  const known = fallback.find((model) => model.id === wanted);
+  if (known && allowUnlisted) return [known];
+
+  const available = models.map((model) => model.id).sort();
+  if (known) {
     throw new Error(
-      `OPENDESIGN_MODEL="${wanted}" is not a router model. Run \`npm run refresh-models\` or pick one of: ` +
-        [...new Set([...models, ...fallback].map((model) => model.id))].sort().join(", "),
+      `OPENDESIGN_MODEL="${wanted}" is not offered to this API key. The router lists ${available.length} models ` +
+        `and answers 403 tier_model_not_entitled for the rest, so remove the pin or pick one of: ${available.join(", ")}`,
     );
   }
-  return [match];
+  throw new Error(
+    `OPENDESIGN_MODEL="${wanted}" is not a router model. Run \`npm run refresh-models\` or pick one of: ` +
+      [...new Set([...available, ...fallback.map((model) => model.id)])].sort().join(", "),
+  );
 }

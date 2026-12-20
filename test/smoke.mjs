@@ -163,6 +163,25 @@ async function main() {
     fail(`OPENDESIGN_MODEL should pin one model, listed ${pinned.models.join(", ") || "none"}`, pinned);
   }
 
+  // A pin the live router does not offer is refused instead of failing at request time.
+  const entitlementRouter = await startFakeRouter();
+  try {
+    const unlisted = await run({
+      OPENDESIGN_BASE_URL: entitlementRouter.url,
+      OPENDESIGN_MODEL: "gpt-6.3-astra",
+    });
+    // Pi reports a throwing extension and keeps starting, so the assertion is
+    // the message and the absence of models, not the exit code.
+    if (!/not offered to this API key/.test(unlisted.output)) {
+      fail("expected the entitlement message for an unlisted pin", unlisted);
+    }
+    if (unlisted.models.length !== 0) {
+      fail(`an unlisted pin should register nothing, listed ${unlisted.models.length}`, unlisted);
+    }
+  } finally {
+    await entitlementRouter.close();
+  }
+
   const disabled = await run({ OPENDESIGN_DISABLE: "1" });
   if (disabled.status !== 0) fail(`disabled CLI exited ${disabled.status}`, disabled);
   if (disabled.models.length !== 0) {
@@ -170,7 +189,8 @@ async function main() {
   }
 
   console.log(
-    `smoke: ok (live ${LIVE_IDS.length} models, cache reuse, fallback ${catalogIds.length}, pinning, disable)`,
+    `smoke: ok (live ${LIVE_IDS.length} models, cache reuse, fallback ${catalogIds.length}, pinning, ` +
+      "entitlement refusal, disable)",
   );
 }
 
