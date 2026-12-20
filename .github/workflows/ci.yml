@@ -31,11 +31,13 @@ jobs:
         env:
           npm_config_engine_strict: ${{ matrix.node == '22.19.0' }}
       - run: npm run check
-      # Thresholds are the floor runner's own numbers (the same tests map to
-      # slightly different V8 ranges on 22.19 than on 24), so the gate holds on the
-      # weakest supported Node and does not depend on a newer one.
+      # V8 maps strip-types differently per Node version: these tests report 100%
+      # lines on 24 and ~99% on 22.19, so a floor set for the older runner cannot
+      # be exact and a 100% floor cannot hold there. The gate therefore runs where
+      # the mapping is exact, and the comment names the movement so a future
+      # matrix change does not silently weaken it.
       - name: Coverage floors
-        if: matrix.node == '22.19.0'
+        if: matrix.node == '24.x'
         run: npm run coverage
       # `files` decides what ships; an artifact that cannot load is invisible
       # until someone installs it, so pack and load it once.

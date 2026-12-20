@@ -22,8 +22,9 @@ First cut, unpublished.
   catalog job instead of stalling it until the runner limit.
 - `/opendesign-refresh` reports a registration failure and keeps the working catalog instead of leaving
   the command rejected.
-- `npm run coverage` reports V8 coverage with floors (99% lines, 88% branches) enforced on the oldest
-  supported Node in CI. Measuring it found three untested paths — a router answering with no usable
+- `npm run coverage` reports V8 coverage with floors (100% lines, 90% branches) enforced on Node 24.x in
+  CI, the runner where strip-types mapping is exact; the same tests report ~99% lines on 22.19, which is
+  why the floor cannot live there. Measuring it found three untested paths — a router answering with no usable
   models, the disable switch, and a login that can only reach non-chat models — and one unreachable
   `try/catch` that Pi's own credential reader had already made redundant.
 - `OPENDESIGN_VISION_MODELS` widens a model's input modalities to what you have verified. Measured on
